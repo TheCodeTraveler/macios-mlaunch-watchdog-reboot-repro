@@ -59,10 +59,10 @@ jobs:
           mkdir -p results
           ./scripts/run-all.sh "$PAIRS_PER_SHARD" "${{ matrix.stress }}" results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app
 
-      - name: Check the harness and the reboot invariants
+      - name: Assert the harness and reboot invariants
         run: |
           code=0
-          python3 scripts/assert-and-summarize.py shard results/summary.md results/results.jsonl > /dev/null || code=$?
+          python3 scripts/assert-and-summarize.py shard results/summary.md "$PAIRS_PER_SHARD" results/results.jsonl > /dev/null || code=$?
           {
             echo "### Host load: ${{ matrix.stress && 'stressed' || 'idle' }}, shard ${{ matrix.shard }}"
             cat results/summary.md
@@ -91,20 +91,19 @@ jobs:
           pattern: repro-logs-*
           path: shards
 
-      - name: Pool every shard and apply the gate
+      - name: Assert the pooled verdict
         run: |
           code=0
-          python3 scripts/assert-and-summarize.py pooled summary.md shards/*/results/results.jsonl > /dev/null || code=$?
+          python3 scripts/assert-and-summarize.py pooled summary.md "$((16 * PAIRS_PER_SHARD))" shards/*/results/results.jsonl > /dev/null || code=$?
           for load in idle stressed; do
-            if ls shards/repro-logs-"$load"-*/results/results.jsonl > /dev/null 2>&1; then
-              python3 scripts/assert-and-summarize.py pooled "summary-$load.md" shards/repro-logs-"$load"-*/results/results.jsonl > /dev/null || true
-            fi
+            python3 scripts/assert-and-summarize.py pooled "summary-$load.md" "$((8 * PAIRS_PER_SHARD))" shards/repro-logs-"$load"-*/results/results.jsonl > /dev/null || true
           done
           {
             echo "## Pooled verdict"
             cat summary.md
             for load in idle stressed; do
-              [ -f "summary-$load.md" ] && { echo "### Host load: $load only"; head -1 "summary-$load.md"; }
+              echo "### Host load: $load only"
+              head -1 "summary-$load.md"
             done
           } >> "$GITHUB_STEP_SUMMARY"
           exit $code

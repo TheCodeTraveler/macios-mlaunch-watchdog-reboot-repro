@@ -64,13 +64,13 @@ xcrun simctl boot "$udid" || fail_iteration "simctl boot failed"
 xcrun simctl bootstatus "$udid" -b > "$OUT/bootstatus.log" 2>&1 &
 wait_with_deadline $! 300 || fail_iteration "first boot did not finish in 300 s"
 
-# One sample per second: wall clock, simulator state, and the pid of its launchd_sim (a new pid means a new boot).
+# One sample per second: epoch seconds, simulator state, and the pid of its launchd_sim (a new pid means a new boot).
 # It starts before the control's pre-disable step so that reboot is recorded too.
 (
   while true; do
     state=$(simulator_state)
     pid=$(simulator_launchd_pid)
-    echo "$(date +%T) ${state:-(unknown)} ${pid:-none}" >> "$OUT/watch.log"
+    echo "$(date +%s) ${state:-(unknown)} ${pid:-none}" >> "$OUT/watch.log"
     sleep 1
   done
 ) &
@@ -101,16 +101,25 @@ if [ "$ARM" = predisabled ]; then
 fi
 
 rm -f "$OUT/app-started.txt"
+date +%s > "$OUT/xharness-start-epoch.txt"
 dotnet xharness apple run --app "$APP" --target ios-simulator-64 --device "$udid" \
   --set-env="WATCHDOG_REPRO_MARKER=$OUT/app-started.txt" \
-  --expected-exit-code 0 --timeout 00:03:00 --output-directory "$OUT/xharness" --verbosity Debug \
+  --expected-exit-code 0 --timeout 00:10:00 --output-directory "$OUT/xharness" --verbosity Debug \
   > "$OUT/xharness-console.log" 2>&1 &
-if wait_with_deadline $! 420; then echo "$LAST_EXIT" > "$OUT/xharness-exit.txt"; else echo 124 > "$OUT/xharness-exit.txt"; fi
+if wait_with_deadline $! 900; then echo "$LAST_EXIT" > "$OUT/xharness-exit.txt"; else echo 124 > "$OUT/xharness-exit.txt"; fi
 sleep 3
 
-# The live log stream dies at the reboot, so the post-reboot lines are read back afterwards.
-xcrun simctl spawn "$udid" log show --last 15m --info --debug > "$OUT/sim-log-show.log" 2>&1 &
-wait_with_deadline $! 180 || echo "log show timed out" >> "$OUT/sim-log-show.log"
+# The live log stream dies at the reboot, so the lines that classify a lost app are read back afterwards.
+# The narrow query finishes in seconds; sim-log-complete.txt records whether it did.
+xcrun simctl spawn "$udid" log show --last 15m --style compact \
+  --predicate 'eventMessage CONTAINS "FBSApplicationLibrary" OR eventMessage CONTAINS "restoration prompt"' \
+  > "$OUT/sim-log-show.log" 2>&1 &
+if wait_with_deadline $! 180 && [ "$LAST_EXIT" -eq 0 ]; then echo true > "$OUT/sim-log-complete.txt"; else echo false > "$OUT/sim-log-complete.txt"; fi
+
+if [ "${FULL_SIM_LOG:-false}" = true ]; then
+  xcrun simctl spawn "$udid" log show --last 15m 2>&1 | gzip > "$OUT/sim-log-full.log.gz" &
+  wait_with_deadline $! 300 || true
+fi
 
 if [ -f "$OUT/app-started.txt" ]; then
   echo true > "$OUT/app-ran.txt"

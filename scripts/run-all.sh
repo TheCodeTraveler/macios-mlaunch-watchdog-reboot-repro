@@ -2,6 +2,7 @@
 # usage: run-all.sh <iterations-per-arm> <stress: true|false> <results-dir> <app-path>
 # Interleaves the two arms so host drift hits both equally.
 set -u
+set -o pipefail
 ITERATIONS=$1
 STRESS=$2
 RESULTS=$3
@@ -26,7 +27,10 @@ for i in $(seq "$ITERATIONS"); do
   for arm in default predisabled; do
     echo "::group::$arm iteration $i"
     "$HERE/run-iteration.sh" "$arm" "$i" "$RESULTS" "$APP"
-    python3 "$HERE/analyze-iteration.py" "$RESULTS/$arm-$i" | tee -a "$RESULTS/results.jsonl"
+    if ! record=$(python3 "$HERE/analyze-iteration.py" "$RESULTS/$arm-$i"); then
+      record=$(jq -cn --arg arm "$arm" --argjson iteration "$i" '{arm: $arm, iteration: $iteration, harness_error: "the analyzer failed", runtime: "unknown"}')
+    fi
+    echo "$record" | tee -a "$RESULTS/results.jsonl"
     echo "::endgroup::"
   done
 done

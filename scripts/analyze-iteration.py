@@ -3,16 +3,20 @@
 
 Lost app = all of: no marker file, FBSOpenApplicationServiceErrorDomain code=4 in the xharness/mlaunch output,
 and "FBSApplicationLibrary) returned nil" in the simulator log read back after the run.
-Any other missing marker is a different launch failure and is counted separately.
+The sim log is a narrow query; when it did not finish, no-marker + code=4 is "lost app (sim log incomplete)".
+An xharness timeout is its own outcome. Any other missing marker is a different launch failure.
+Times are epoch seconds; the xharness [HH:MM:SS] install line is placed on the day of the start epoch (+1 day past midnight).
 """
 import json
 import re
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 REBOOT_STATES = ("(Shutting Down)", "(Shutdown)", "(Booting)")
 LOST_APP_ERROR = "FBSOpenApplicationServiceErrorDomain, code=4"
 LOST_APP_LIBRARY_LINE = "FBSApplicationLibrary) returned nil"
+XHARNESS_TIMEOUT_EXIT_CODES = (124, 70, 90)
 
 
 def read_text(path):
@@ -25,6 +29,15 @@ def read_launch_output(directory):
     if xharness_dir.exists():
         parts += [read_text(f) for f in sorted(xharness_dir.rglob("*")) if f.is_file()]
     return "\n".join(parts)
+
+
+def install_epoch(clock_time, start_epoch):
+    start = datetime.fromtimestamp(start_epoch)
+    hours, minutes, seconds = (int(part) for part in clock_time.split(":"))
+    candidate = start.replace(hour=hours, minute=minutes, second=seconds, microsecond=0)
+    if candidate.timestamp() < int(start_epoch):
+        candidate += timedelta(days=1)
+    return int(candidate.timestamp())
 
 
 def find_reboot_times(samples):
@@ -52,14 +65,16 @@ if error_file.exists():
     sys.exit(0)
 
 launch_output = read_launch_output(iteration_dir)
+start_text = read_text(iteration_dir / "xharness-start-epoch.txt").strip()
+start_epoch = int(start_text) if start_text.isdigit() else None
 install_match = re.search(r"\[(\d\d:\d\d:\d\d)\] info: Application '.*' was installed successfully", launch_output)
-install_time = install_match.group(1) if install_match else None
+install_time = install_epoch(install_match.group(1), start_epoch) if install_match and start_epoch is not None else None
 
 samples = []
 for line in read_text(iteration_dir / "watch.log").splitlines():
     parts = line.split(" ", 2)
-    if len(parts) == 3:
-        samples.append((parts[0], parts[1], parts[2]))
+    if len(parts) == 3 and parts[0].isdigit():
+        samples.append((int(parts[0]), parts[1], parts[2]))
 
 reboot_times = find_reboot_times(samples)
 reboot_before_install = install_time is not None and any(t < install_time for t in reboot_times)
@@ -67,7 +82,12 @@ reboot_after_install = install_time is not None and any(t >= install_time for t 
 
 app_ran = read_text(iteration_dir / "app-ran.txt").strip() == "true"
 sim_log = read_text(iteration_dir / "sim-log-show.log")
-lost_app = (not app_ran) and LOST_APP_ERROR in launch_output and LOST_APP_LIBRARY_LINE in sim_log
+sim_log_complete = read_text(iteration_dir / "sim-log-complete.txt").strip() == "true"
+xharness_exit = int(read_text(iteration_dir / "xharness-exit.txt").strip() or -1)
+no_marker_code_4 = (not app_ran) and LOST_APP_ERROR in launch_output
+lost_app = no_marker_code_4 and LOST_APP_LIBRARY_LINE in sim_log
+lost_app_sim_log_incomplete = no_marker_code_4 and not lost_app and not sim_log_complete
+xharness_timeout = (not app_ran) and not lost_app and not lost_app_sim_log_incomplete and xharness_exit in XHARNESS_TIMEOUT_EXIT_CODES
 
 result = {
     "arm": arm,
@@ -77,8 +97,10 @@ result = {
     "reboot_after_install": reboot_after_install,
     "app_ran": app_ran,
     "lost_app": lost_app,
-    "other_launch_failure": (not app_ran) and not lost_app,
-    "xharness_exit": int(read_text(iteration_dir / "xharness-exit.txt").strip() or -1),
+    "lost_app_sim_log_incomplete": lost_app_sim_log_incomplete,
+    "xharness_timeout": xharness_timeout,
+    "other_launch_failure": (not app_ran) and not (lost_app or lost_app_sim_log_incomplete or xharness_timeout),
+    "xharness_exit": xharness_exit,
     "runtime": runtime,
 }
 print(json.dumps(result))
