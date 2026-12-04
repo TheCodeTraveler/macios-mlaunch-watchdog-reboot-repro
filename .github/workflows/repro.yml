@@ -62,7 +62,7 @@ jobs:
           mkdir -p results
           ./scripts/run-all.sh "$PAIRS_PER_SHARD" "${{ matrix.stress }}" results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app
 
-      - name: Assert the harness and reboot invariants
+      - name: Assert the shard checks
         run: |
           code=0
           python3 scripts/assert-and-summarize.py shard results/summary.md "$PAIRS_PER_SHARD" results/results.jsonl > /dev/null || code=$?

@@ -17,6 +17,8 @@ REBOOT_STATES = ("(Shutting Down)", "(Shutdown)", "(Booting)")
 LOST_APP_ERROR = "FBSOpenApplicationServiceErrorDomain, code=4"
 LOST_APP_LIBRARY_LINE = 'FBSApplicationLibrary) returned nil for "com.example.watchdogrepro"'
 XHARNESS_TIMEOUT_EXIT_CODES = (124, 70, 90)
+WATCHDOGS_NOT_DISABLED_LINE = "Simulator watchdogs are not disabled"
+WATCHDOGS_ALREADY_DISABLED_LINE = "already disabled"
 
 
 def read_text(path):
@@ -102,6 +104,8 @@ result = {
     "xharness_timeout": xharness_timeout,
     "other_launch_failure": (not app_ran) and not (lost_app or lost_app_sim_log_incomplete or xharness_timeout),
     "xharness_exit": xharness_exit,
+    "watchdogs_not_disabled_lines": launch_output.count(WATCHDOGS_NOT_DISABLED_LINE),
+    "watchdogs_already_disabled_lines": launch_output.count(WATCHDOGS_ALREADY_DISABLED_LINE),
     "runtime": runtime,
 }
 print(json.dumps(result))

@@ -99,6 +99,7 @@ else
   mlaunch="$HOME/.nuget/packages/microsoft.dotnet.xharness.cli/$mlaunch_version/runtimes/any/native/mlaunch/bin/mlaunch"
   [ -x "$mlaunch" ] || fail_iteration "pinned mlaunch missing: $mlaunch"
   baseline_pid=$(simulator_launchd_pid)
+  [ -n "$baseline_pid" ] || fail_iteration "no launchd_sim before the pre-disable"
   # mlaunch launches with `simctl launch --console` and Settings never exits, so it runs in the background.
   "$mlaunch" -v --launchsimbundleid "$SETTINGS_BUNDLE_ID" --device ":v2:udid=$udid" --sdkroot "$(xcode-select -p)" > "$OUT/predisable-mlaunch.log" 2>&1 &
   mlaunch_pid=$!

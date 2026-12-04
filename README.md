@@ -22,7 +22,7 @@ On a Mac with Xcode 27.2 and the iOS simulator runtimes. Prerequisites: .NET SDK
 
 ## Versions
 
-- .NET SDK 11.0.100, iOS workload set 11.0.100.1
+- .NET SDK 11.0.100, iOS workload set 11.0.100.1 (installs `Microsoft.NET.Sdk.iOS` 27.2.11039)
 - `Microsoft.DotNet.XHarness.CLI` 11.0.0-prerelease.26569.1 (bundles mlaunch; xharness main 3aef03a84)
 - mlaunch 1.1.156 (`mlaunch --version` prints `Xamarin.Launcher 1.1.156 (refs/heads/main: b025e66)`)
 - Xcode 27.2, newest general iOS simulator runtime on the `xcode-27` runner
@@ -31,12 +31,12 @@ On a Mac with Xcode 27.2 and the iOS simulator runtimes. Prerequisites: .NET SDK
 
 Each iteration creates a fresh simulator, boots it, reboots it once, launches and closes Settings, then runs `xharness apple run` on a tiny app that writes a marker file and exits, and samples the simulator state and `launchd_sim` pid once per second.
 
-One discarded warm-up iteration runs first on each runner, so the first boot and first mlaunch run (which open Simulator.app) do not land in a single case. Its files stay in the artifacts, not in `results.jsonl`, and a result is INVALID unless Simulator.app is running before xharness starts in every counted iteration.
+One discarded warm-up iteration runs first on each runner, so the runtime's first boot and mlaunch's first run, which opens Simulator.app, do not fall in the first bug iteration. Its files stay in the artifacts, not in `results.jsonl`, and a result is INVALID unless Simulator.app is running before xharness starts in every counted iteration.
 
 | Case | What differs | Checked |
 |---|---|---|
 | Bug (`default`) | The second boot is a plain reboot; xharness then installs, and mlaunch reboots again to disable the watchdogs | A reboot before the install and another right after it, every iteration |
-| Control (`predisabled`) | The second boot is mlaunch's watchdog-disable reboot (mlaunch is started with Settings in the background; the repro waits for the reboot to finish, stops mlaunch, then launches and closes Settings itself) | A reboot before the install; none after it |
+| Control (`predisabled`) | The second boot is mlaunch's watchdog-disable reboot (mlaunch is started with Settings in the background; the repro waits for the new boot, stops mlaunch, waits for the boot to finish, then launches and closes Settings itself) | A reboot before the install; none after it |
 
 Both cases launch and close Settings on their second boot, then install. The only difference is whether the watchdogs were already off, so mlaunch reboots after the install in the bug case only. The control is also the workaround: pre-disabling the watchdogs before xharness installs.
 
@@ -46,12 +46,11 @@ The app writes a marker file to a host path passed with `--set-env` (xharness un
 
 ## CI
 
-A push runs 1 pair per shard as a smoke test (a README-only push runs nothing); a manual dispatch with `pairs_per_shard` runs the full matrix. The stressed level runs 3 busy loops per CPU plus disk writes. Each iteration records `uptime` before the launch. Per load level (idle, CPU and disk stressed), 8 shards of 6 bug and control pairs run in parallel. Each shard fails only on harness or invariant errors (reboot checks). The `aggregate` job requires all 8 shards per load level with full counts, pools them and gates on the symptom: at least 5 lost apps pooled in the bug case against 0 in the control, with the one-sided Fisher exact p reported (5 vs 0 gives p of about 0.02 to 0.03). The headline names the deciding condition: `REPRODUCED`, `CONTROL NOT CLEAN`, `NOT REPRODUCED (k < 5 ...)` or `INVALID` (harness, count or reboot-check errors); anything but `REPRODUCED` fails the job. Logs, `simctl log show` output and per-second state samples are uploaded as artifacts.
+A push runs 1 pair per shard as a smoke test (a README-only push runs nothing); it almost always ends `NOT REPRODUCED`, so a push run is red by design; a manual dispatch with `pairs_per_shard` runs the full matrix. The stressed level runs 3 busy loops per CPU plus disk writes. The two cases alternate which goes first each iteration. Each iteration records `uptime` before the launch. Per load level (idle, CPU and disk stressed), 8 shards of 6 bug and control pairs run in parallel. Each shard fails on harness, count, reboot, Simulator.app or dirty-control errors. The `aggregate` job requires all 8 shards per load level with full counts, pools them and gates on the symptom: at least 5 lost apps pooled in the bug case against 0 in the control, with the one-sided Fisher exact p reported (5 vs 0 gives p of about 0.03). The headline names the deciding condition: `REPRODUCED`, `CONTROL NOT CLEAN`, `NOT REPRODUCED (k < 5 ...)` or `INVALID` (harness, count or reboot-check errors); anything but `REPRODUCED` fails the job. Logs, `simctl log show` output and per-second state samples are uploaded as artifacts.
 
 ## Root cause and recommended fix
 
-mlaunch (closed source, tracked with label `mlaunch` in dotnet/macios) runs `Services.DisableSimulatorWatchdogsAsync`, which edits the springboard and frontboard plists and reboots the simulator via `SimulatorDevice.RebootAsync`, on the launch after xharness already installed the app ([`BaseOrchestrator.cs#L323`](https://github.com/dotnet/xharness/blob/3aef03a84/src/Microsoft.DotNet.XHarness.Apple/Orchestration/BaseOrchestrator.cs#L323) installs, [`AppRunnerBase.cs#L311`](https://github.com/dotnet/xharness/blob/3aef03a84/src/Microsoft.DotNet.XHarness.Apple/AppOperations/AppRunnerBase.cs#L311) `Boot()` is a no-op, then the launch). The mlaunch internals come from symbol names and strings in the shipped `Xamarin.Hosting.dll`; mlaunch is closed source.
-
+mlaunch (closed source, tracked with label `mlaunch` in dotnet/macios) runs `Services.DisableSimulatorWatchdogsAsync`, which edits the springboard and frontboard plists and reboots the simulator via `SimulatorDevice.RebootAsync`, on the launch after xharness already installed the app ([`BaseOrchestrator.cs#L323`](https://github.com/dotnet/xharness/blob/3aef03a84/src/Microsoft.DotNet.XHarness.Apple/Orchestration/BaseOrchestrator.cs#L323) installs, [`AppRunnerBase.cs#L311`](https://github.com/dotnet/xharness/blob/3aef03a84/src/Microsoft.DotNet.XHarness.Apple/AppOperations/AppRunnerBase.cs#L311) `Boot()` is a no-op, then the launch). The mlaunch internals come from symbol names and strings in the shipped `Xamarin.Hosting.dll`.
 Recommended: disable the watchdogs before xharness installs (or when the simulator is first booted), so no reboot happens between install and launch.
 
 Related: dotnet/maui#30795 (same symptom, closed by a retry in dotnet/maui#30796), dotnet/macios#25290 (different failure after the same reboot).

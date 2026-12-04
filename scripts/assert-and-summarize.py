@@ -58,6 +58,10 @@ bug_timeouts = count(bug, "xharness_timeout")
 control_timeouts = count(control, "xharness_timeout")
 bug_other = count(bug, "other_launch_failure")
 control_other = count(control, "other_launch_failure")
+bug_not_disabled = count(bug, "watchdogs_not_disabled_lines")
+control_not_disabled = count(control, "watchdogs_not_disabled_lines")
+bug_already_disabled = count(bug, "watchdogs_already_disabled_lines")
+control_already_disabled = count(control, "watchdogs_already_disabled_lines")
 
 invalid = [f"{r['arm']} iteration {r['iteration']}: {r['harness_error']}" for r in harness_errors]
 if len(bug) != expected_pairs or len(control) != expected_pairs:
@@ -121,6 +125,8 @@ lines = [
     f"| control (predisabled) | xharness timeout | 0 | {control_timeouts}/{len(control)} |",
     f"| bug (default) | other launch failure (reported) | n/a | {bug_other}/{len(bug)} |",
     f"| control (predisabled) | other launch failure | 0 | {control_other}/{len(control)} |",
+    f"| bug (default) | mlaunch lines 'watchdogs are not disabled' / 'already disabled' (reported) | n/a | {bug_not_disabled} / {bug_already_disabled} |",
+    f"| control (predisabled) | mlaunch lines 'watchdogs are not disabled' / 'already disabled' (reported) | n/a | {control_not_disabled} / {control_already_disabled} |",
     "",
     f"Runtime: {', '.join(runtimes)}",
 ]
