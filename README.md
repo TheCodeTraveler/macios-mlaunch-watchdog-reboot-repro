@@ -1,6 +1,6 @@
 # macios-mlaunch-watchdog-reboot-repro
 
-xharness installs an app on an already-booted iOS simulator, then `mlaunch --launchsimbundleid` disables the simulator watchdogs, which reboots the simulator right after the install. The app is then sometimes not found at launch (`FBSOpenApplicationServiceErrorDomain` code 4, `HE0042`, xharness exit 83). The reboot is deterministic; its link to the lost app is what this repo measures.
+xharness installs an app on an already-booted iOS simulator, then `mlaunch --launchsimbundleid` disables the simulator watchdogs, which reboots the simulator right after the install. The reboot is deterministic. This repo measures whether the reboot makes the app go missing at launch (`FBSOpenApplicationServiceErrorDomain` code 4, `HE0042`, xharness exit 83), which has been seen in about 1 of 9 runs locally and is not yet proven.
 
 CI: (run link added after the first run)
 Upstream issue: (to be filed)
@@ -13,8 +13,8 @@ On a Mac with Xcode 27.2 and the iOS simulator runtimes:
 dotnet workload install ios --version 11.0.100.1
 dotnet tool restore
 dotnet build -c Debug
-./scripts/run-all.sh 15 false results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app
-python3 scripts/assert-and-summarize.py results/results.jsonl 15 results/summary.md
+./scripts/run-all.sh 6 false results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app
+python3 scripts/assert-and-summarize.py shard results/summary.md results/results.jsonl
 ```
 
 ## Versions
@@ -29,12 +29,18 @@ Each iteration creates a fresh simulator, boots it, runs `xharness apple run` on
 
 | Leg | What differs | Expected |
 |---|---|---|
-| Bug (`default`) | xharness installs onto the freshly booted simulator | Booted, Shutting Down, Booted (new `launchd_sim` pid) right after the install, every iteration |
-| Control (`predisabled`) | mlaunch first launches Settings, so the watchdogs are already disabled and that reboot has happened before the install | No reboot after the install; the app always runs |
+| Bug (`default`) | xharness installs onto the freshly booted simulator | A reboot right after the install, every iteration |
+| Control (`predisabled`) | mlaunch first launches Settings in the background; the repro waits for the reboot to finish, then stops mlaunch | The same reboot, but before the install; none after it |
 
-The control is also the workaround: pre-disabling the watchdogs before xharness installs. Whether that prevents lost apps depends on the bug leg's lost-app count, which is reported but not asserted because it is probabilistic. The matrix runs the legs on an idle and on a CPU and disk stressed host, where the failures cluster.
+The arms differ only in when the reboot lands. The control is also the workaround: pre-disabling the watchdogs before xharness installs.
 
-CI is green only when every bug iteration shows the reboot after a successful install, no control iteration does, and the control app always runs. The job summary lists expected against observed per leg, including the bug leg's `app did not run` count. Logs, simulator log streams and per-second state samples are uploaded as artifacts.
+The app writes a marker file to a host path passed with `--set-env` (xharness uninstalls the app when the run ends).
+
+**Lost app** means all of: no marker, `FBSOpenApplicationServiceErrorDomain, code=4` in the xharness/mlaunch output, and `FBSApplicationLibrary) returned nil` in `simctl spawn log show` read back after the run. Other missing-marker launches are counted separately as other launch failures (the control fails on any).
+
+## CI
+
+Per load level (idle, CPU and disk stressed), 8 shards of 6 bug and control pairs run in parallel. Each shard fails only on harness or invariant errors (reboot checks). The `aggregate` job pools every shard and gates on the symptom: at least 5 lost apps pooled in the bug leg against 0 in the control, with the one-sided Fisher exact p reported (5 vs 0 gives p of about 0.02 to 0.03). With fewer, the verdict line reads `NOT REPRODUCED k/N vs m/N` and the job fails. Logs, `simctl log show` output and per-second state samples are uploaded as artifacts.
 
 ## Root cause and recommended fix
 

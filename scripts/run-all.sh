@@ -8,6 +8,7 @@ RESULTS=$3
 APP=$4
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$RESULTS"
+RESULTS=$(cd "$RESULTS" && pwd)
 : > "$RESULTS/results.jsonl"
 
 stress_pids=()

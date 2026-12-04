@@ -5,9 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      iterations:
-        description: Iterations per arm
-        default: '15'
+      pairs_per_shard:
+        description: Bug and control iteration pairs per shard (8 shards per load level)
+        default: '6'
 
 permissions:
   contents: read
@@ -15,18 +15,19 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  ITERATIONS: ${{ inputs.iterations || '15' }}
+  PAIRS_PER_SHARD: ${{ inputs.pairs_per_shard || '6' }}
 
 jobs:
   repro:
-    name: repro (host load ${{ matrix.stress && 'stressed' || 'idle' }})
+    name: repro (host load ${{ matrix.stress && 'stressed' || 'idle' }}, shard ${{ matrix.shard }})
     # The GitHub-hosted image with Xcode 27.x and the iOS 27 simulator runtimes.
     runs-on: xcode-27
-    timeout-minutes: 180
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
         stress: [false, true]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -48,7 +49,7 @@ jobs:
       - name: Restore the pinned xharness
         run: |
           dotnet tool restore
-          dotnet xharness --version
+          dotnet xharness version
 
       - name: Build the app
         run: dotnet build -c Debug -bl:msbuild.binlog
@@ -56,14 +57,14 @@ jobs:
       - name: Run the bug and control legs
         run: |
           mkdir -p results
-          ./scripts/run-all.sh "$ITERATIONS" "${{ matrix.stress }}" results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app
+          ./scripts/run-all.sh "$PAIRS_PER_SHARD" "${{ matrix.stress }}" results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app
 
-      - name: Assert the bug leg shows the reboot and the control leg is clean
+      - name: Check the harness and the reboot invariants
         run: |
           code=0
-          python3 scripts/assert-and-summarize.py results/results.jsonl "$ITERATIONS" results/summary.md > /dev/null || code=$?
+          python3 scripts/assert-and-summarize.py shard results/summary.md results/results.jsonl > /dev/null || code=$?
           {
-            echo "### Host load: ${{ matrix.stress && 'stressed' || 'idle' }}"
+            echo "### Host load: ${{ matrix.stress && 'stressed' || 'idle' }}, shard ${{ matrix.shard }}"
             cat results/summary.md
           } >> "$GITHUB_STEP_SUMMARY"
           exit $code
@@ -71,7 +72,39 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: repro-logs-${{ matrix.stress && 'stressed' || 'idle' }}
+          name: repro-logs-${{ matrix.stress && 'stressed' || 'idle' }}-${{ matrix.shard }}
           path: |
             msbuild.binlog
             results/
+
+  aggregate:
+    name: aggregate verdict
+    needs: repro
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: repro-logs-*
+          path: shards
+
+      - name: Pool every shard and apply the gate
+        run: |
+          code=0
+          python3 scripts/assert-and-summarize.py pooled summary.md shards/*/results/results.jsonl > /dev/null || code=$?
+          for load in idle stressed; do
+            if ls shards/repro-logs-"$load"-*/results/results.jsonl > /dev/null 2>&1; then
+              python3 scripts/assert-and-summarize.py pooled "summary-$load.md" shards/repro-logs-"$load"-*/results/results.jsonl > /dev/null || true
+            fi
+          done
+          {
+            echo "## Pooled verdict"
+            cat summary.md
+            for load in idle stressed; do
+              [ -f "summary-$load.md" ] && { echo "### Host load: $load only"; head -1 "summary-$load.md"; }
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
