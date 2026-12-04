@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# usage: run-all.sh <iterations-per-arm> <stress: true|false> <results-dir> <app-path>
+# Interleaves the two arms so host drift hits both equally.
+set -u
+ITERATIONS=$1
+STRESS=$2
+RESULTS=$3
+APP=$4
+HERE=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$RESULTS"
+: > "$RESULTS/results.jsonl"
+
+stress_pids=()
+if [ "$STRESS" = true ]; then
+  for _ in $(seq "$(sysctl -n hw.ncpu)"); do
+    yes > /dev/null &
+    stress_pids+=($!)
+  done
+  (while true; do dd if=/dev/zero of="$RESULTS/stress.bin" bs=1m count=512 2>/dev/null; rm -f "$RESULTS/stress.bin"; done) &
+  stress_pids+=($!)
+fi
+trap 'kill "${stress_pids[@]}" 2>/dev/null; rm -f "$RESULTS/stress.bin"' EXIT
+
+for i in $(seq "$ITERATIONS"); do
+  for arm in default predisabled; do
+    echo "::group::$arm iteration $i"
+    "$HERE/run-iteration.sh" "$arm" "$i" "$RESULTS" "$APP"
+    python3 "$HERE/analyze-iteration.py" "$RESULTS/$arm-$i" | tee -a "$RESULTS/results.jsonl"
+    echo "::endgroup::"
+  done
+done

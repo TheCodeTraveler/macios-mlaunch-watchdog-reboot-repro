@@ -1,0 +1,77 @@
+name: Repro
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: Iterations per arm
+        default: '15'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  ITERATIONS: ${{ inputs.iterations || '15' }}
+
+jobs:
+  repro:
+    name: repro (host load ${{ matrix.stress && 'stressed' || 'idle' }})
+    # The GitHub-hosted image with Xcode 27.x and the iOS 27 simulator runtimes.
+    runs-on: xcode-27
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        stress: [false, true]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: '27.2'
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install the iOS workload
+        run: |
+          dotnet workload install ios --version 11.0.100.1
+          dotnet --info
+
+      - name: Restore the pinned xharness
+        run: |
+          dotnet tool restore
+          dotnet xharness --version
+
+      - name: Build the app
+        run: dotnet build -c Debug -bl:msbuild.binlog
+
+      - name: Run the bug and control legs
+        run: |
+          mkdir -p results
+          ./scripts/run-all.sh "$ITERATIONS" "${{ matrix.stress }}" results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app
+
+      - name: Assert the bug leg shows the reboot and the control leg is clean
+        run: |
+          code=0
+          python3 scripts/assert-and-summarize.py results/results.jsonl "$ITERATIONS" results/summary.md > /dev/null || code=$?
+          {
+            echo "### Host load: ${{ matrix.stress && 'stressed' || 'idle' }}"
+            cat results/summary.md
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: repro-logs-${{ matrix.stress && 'stressed' || 'idle' }}
+          path: |
+            msbuild.binlog
+            results/
