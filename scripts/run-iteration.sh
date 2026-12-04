@@ -119,6 +119,8 @@ else
 fi
 
 rm -f "$OUT/app-started.txt"
+# mlaunch opens Simulator.app itself; an iteration where it is not yet open at this point is not comparable.
+if pgrep -x Simulator > /dev/null; then echo true > "$OUT/simulator-app-running.txt"; else echo false > "$OUT/simulator-app-running.txt"; fi
 date +%s > "$OUT/xharness-start-epoch.txt"
 uptime > "$OUT/load-average.txt"
 dotnet xharness apple run --app "$APP" --target ios-simulator-64 --device "$udid" \

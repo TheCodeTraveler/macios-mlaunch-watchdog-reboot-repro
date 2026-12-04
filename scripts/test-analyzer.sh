@@ -14,10 +14,11 @@ echo "[$(date -r $((now - 5)) +%H:%M:%S)] info: Application 'com.example.watchdo
   echo "$((now - 2)) (Booted) 101"
 } > "$DIR/watch.log"
 echo true > "$DIR/app-ran.txt"
+echo true > "$DIR/simulator-app-running.txt"
 echo true > "$DIR/sim-log-complete.txt"
 echo 0 > "$DIR/xharness-exit.txt"
 : > "$DIR/sim-log-show.log"
 record=$(python3 "$HERE/analyze-iteration.py" "$DIR")
 echo "$record"
-echo "$record" | jq -e '.install_seen == true and .reboot_before_install == true and .reboot_after_install == false' > /dev/null
+echo "$record" | jq -e '.install_seen == true and .reboot_before_install == true and .reboot_after_install == false and .simulator_app_running == true' > /dev/null
 echo "analyzer test OK"

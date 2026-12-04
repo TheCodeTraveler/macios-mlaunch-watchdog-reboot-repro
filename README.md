@@ -31,6 +31,8 @@ On a Mac with Xcode 27.2 and the iOS simulator runtimes. Prerequisites: .NET SDK
 
 Each iteration creates a fresh simulator, boots it, reboots it once, launches and closes Settings, then runs `xharness apple run` on a tiny app that writes a marker file and exits, and samples the simulator state and `launchd_sim` pid once per second.
 
+One discarded warm-up iteration runs first on each runner, so the first boot and first mlaunch run (which open Simulator.app) do not land in a single case. Its files stay in the artifacts, not in `results.jsonl`, and a result is INVALID unless Simulator.app is running before xharness starts in every counted iteration.
+
 | Case | What differs | Checked |
 |---|---|---|
 | Bug (`default`) | The second boot is a plain reboot; xharness then installs, and mlaunch reboots again to disable the watchdogs | A reboot before the install and another right after it, every iteration |

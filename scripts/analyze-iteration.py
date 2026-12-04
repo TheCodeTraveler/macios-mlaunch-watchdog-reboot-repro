@@ -95,6 +95,7 @@ result = {
     "install_seen": install_time is not None,
     "reboot_before_install": reboot_before_install,
     "reboot_after_install": reboot_after_install,
+    "simulator_app_running": read_text(iteration_dir / "simulator-app-running.txt").strip() == "true",
     "app_ran": app_ran,
     "lost_app": lost_app,
     "lost_app_sim_log_incomplete": lost_app_sim_log_incomplete,
