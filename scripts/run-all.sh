@@ -14,14 +14,14 @@ RESULTS=$(cd "$RESULTS" && pwd)
 
 stress_pids=()
 if [ "$STRESS" = true ]; then
-  for _ in $(seq "$(sysctl -n hw.ncpu)"); do
+  for _ in $(seq $((3 * $(sysctl -n hw.ncpu)))); do
     yes > /dev/null &
     stress_pids+=($!)
   done
   (while true; do dd if=/dev/zero of="$RESULTS/stress.bin" bs=1m count=512 2>/dev/null; rm -f "$RESULTS/stress.bin"; done) &
   stress_pids+=($!)
 fi
-trap 'kill "${stress_pids[@]}" 2>/dev/null; rm -f "$RESULTS/stress.bin"' EXIT
+trap 'kill ${stress_pids[@]+"${stress_pids[@]}"} 2>/dev/null; rm -f "$RESULTS/stress.bin"' EXIT
 
 for i in $(seq "$ITERATIONS"); do
   for arm in default predisabled; do

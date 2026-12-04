@@ -64,8 +64,8 @@ if any(not r["install_seen"] for r in valid):
     invalid.append("an iteration never installed the app, so its reboot checks are vacuous")
 if bug_reboots != len(bug):
     invalid.append(f"bug leg: reboot after install in {bug_reboots}/{len(bug)}, expected all")
-if bug_reboots_before != 0:
-    invalid.append(f"bug leg: reboot before install in {bug_reboots_before}/{len(bug)}, expected none")
+if bug_reboots_before != len(bug):
+    invalid.append(f"bug leg: reboot before install in {bug_reboots_before}/{len(bug)}, expected all")
 if control_reboots_before != len(control):
     invalid.append(f"control leg: reboot before install in {control_reboots_before}/{len(control)}, expected all")
 if control_reboots_after != 0:
@@ -102,7 +102,7 @@ lines = [
     f"| bug (default) | iterations | {expected_pairs} | {len(bug)} |",
     f"| control (predisabled) | iterations | {expected_pairs} | {len(control)} |",
     f"| bug (default) | reboot after install | all | {bug_reboots}/{len(bug)} |",
-    f"| bug (default) | reboot before install | none | {bug_reboots_before}/{len(bug)} |",
+    f"| bug (default) | reboot before install | all | {bug_reboots_before}/{len(bug)} |",
     f"| control (predisabled) | reboot before install | all | {control_reboots_before}/{len(control)} |",
     f"| control (predisabled) | reboot after install | none | {control_reboots_after}/{len(control)} |",
     f"| bug (default) | lost app | at least {MIN_LOST_BUG_ITERATIONS} pooled | {bug_lost}/{len(bug)} |",

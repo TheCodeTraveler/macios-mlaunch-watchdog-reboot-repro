@@ -6,8 +6,12 @@ cd "$(dirname "$0")"
 PAIRS=${1:-6}
 STRESS=${2:-false}
 
-dotnet workload install ios --version 11.0.100.1
+if ! dotnet workload list | grep -q '^ios '; then
+  dotnet workload install ios --version 11.0.100.1
+fi
 dotnet tool restore
+dotnet xharness version
+jq -r '.tools["microsoft.dotnet.xharness.cli"].version' .config/dotnet-tools.json | xargs -I{} "$HOME/.nuget/packages/microsoft.dotnet.xharness.cli/{}/runtimes/any/native/mlaunch/bin/mlaunch" --version
 dotnet build -c Debug
 rm -rf results
 ./scripts/run-all.sh "$PAIRS" "$STRESS" results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app

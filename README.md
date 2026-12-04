@@ -7,16 +7,13 @@ Upstream issue: (to be filed)
 
 ## Repro
 
-On a Mac with Xcode 27.2 and the iOS simulator runtimes:
+On a Mac with Xcode 27.2 and the iOS simulator runtimes. Prerequisites: .NET SDK 11.0.100, `jq` and Python 3. `dotnet workload install` needs `sudo` when the SDK lives in /usr/local/share/dotnet; `repro.sh` skips it when `dotnet workload list` already shows `ios`.
 
 ```sh
-dotnet workload install ios --version 11.0.100.1
-dotnet tool restore
-dotnet build -c Debug
-./repro.sh 6 false
+./repro.sh
 ```
 
-`./repro.sh [pairs] [stress]` installs the workload, restores, builds, runs the legs and prints the pooled verdict. The lost-app verdict needs at least 5 lost apps in the bug leg, so a few pairs usually print `NOT REPRODUCED`; CI pools 96 pairs per load level.
+`./repro.sh [pairs] [stress]` (defaults 6 and false) installs the workload, restores, builds, runs the legs and prints the pooled verdict. The lost-app verdict needs at least 5 lost apps in the bug leg, so a few pairs usually print `NOT REPRODUCED`; CI pools 48 pairs per load level, 96 in all.
 
 ## Observed vs expected
 
@@ -27,30 +24,31 @@ dotnet build -c Debug
 
 - .NET SDK 11.0.100, iOS workload set 11.0.100.1
 - `Microsoft.DotNet.XHarness.CLI` 11.0.0-prerelease.26569.1 (bundles mlaunch; xharness main 3aef03a84)
+- mlaunch 1.1.156 (`mlaunch --version` prints `Xamarin.Launcher 1.1.156 (refs/heads/main: b025e66)`)
 - Xcode 27.2, newest general iOS simulator runtime on the `xcode-27` runner
 
 ## Legs
 
-Each iteration creates a fresh simulator, boots it, runs `xharness apple run` on a tiny app that writes a marker file and exits, and samples the simulator state and `launchd_sim` pid once per second.
+Each iteration creates a fresh simulator, boots it, reboots it once and runs Settings, then runs `xharness apple run` on a tiny app that writes a marker file and exits, and samples the simulator state and `launchd_sim` pid once per second.
 
 | Leg | What differs | Checked |
 |---|---|---|
-| Bug (`default`) | xharness installs onto the freshly booted simulator | A reboot right after the install, every iteration |
-| Control (`predisabled`) | mlaunch first launches Settings in the background; the repro waits for the reboot to finish, then stops mlaunch | The same reboot, but before the install; none after it |
+| Bug (`default`) | The second boot is a plain reboot; xharness then installs, and mlaunch reboots again to disable the watchdogs | A reboot before the install and another right after it, every iteration |
+| Control (`predisabled`) | The second boot is mlaunch's watchdog-disable reboot (it launches Settings in the background; the repro waits for the reboot to finish, then stops mlaunch) | A reboot before the install; none after it |
 
-The arms differ only in when the reboot lands. The control is also the workaround: pre-disabling the watchdogs before xharness installs.
+Both arms install on their second boot, after Settings ran. The only difference is whether the watchdogs were already off, so mlaunch reboots after the install in the bug leg only. The control is also the workaround: pre-disabling the watchdogs before xharness installs.
 
 The app writes a marker file to a host path passed with `--set-env` (xharness uninstalls the app when the run ends).
 
-**Lost app** means all of: no marker, `FBSOpenApplicationServiceErrorDomain, code=4` in the xharness/mlaunch output, and `FBSApplicationLibrary) returned nil` in a narrow `simctl spawn log show` read back after the run. Without that line because the query did not finish, the iteration is `lost app (sim log incomplete)`, a separate row. xharness runs with `--timeout 00:10:00` (the launch includes the watchdog reboot, about 2.5 minutes on an idle runner); a timeout is its own row. Other missing-marker launches are other launch failures. The control fails on any of these rows.
+**Lost app** means all of: no marker, `FBSOpenApplicationServiceErrorDomain, code=4` in the xharness/mlaunch output, and `FBSApplicationLibrary) returned nil for "com.example.watchdogrepro"` in a narrow `simctl spawn log show` read back after the run. Without that line because the query did not finish, the iteration is `lost app (sim log incomplete)`, a separate row. xharness runs with `--timeout 00:10:00` (the launch includes the watchdog reboot, about 2.5 minutes on an idle runner); a timeout is its own row. Other missing-marker launches are other launch failures. The control fails on any of these rows.
 
 ## CI
 
-Per load level (idle, CPU and disk stressed), 8 shards of 6 bug and control pairs run in parallel. Each shard fails only on harness or invariant errors (reboot checks). The `aggregate` job requires all 8 shards per load level with full counts, pools them and gates on the symptom: at least 5 lost apps pooled in the bug leg against 0 in the control, with the one-sided Fisher exact p reported (5 vs 0 gives p of about 0.02 to 0.03). The headline names the deciding condition: `REPRODUCED`, `CONTROL NOT CLEAN`, `NOT REPRODUCED (k < 5 ...)` or `INVALID` (harness, count or reboot-check errors); anything but `REPRODUCED` fails the job. Logs, `simctl log show` output and per-second state samples are uploaded as artifacts.
+A push runs 1 pair per shard as a smoke test (a README-only push runs nothing); a manual dispatch with `pairs_per_shard` runs the full matrix. The stressed level runs 3 busy loops per CPU plus disk writes. Each iteration records `uptime` before the launch. Per load level (idle, CPU and disk stressed), 8 shards of 6 bug and control pairs run in parallel. Each shard fails only on harness or invariant errors (reboot checks). The `aggregate` job requires all 8 shards per load level with full counts, pools them and gates on the symptom: at least 5 lost apps pooled in the bug leg against 0 in the control, with the one-sided Fisher exact p reported (5 vs 0 gives p of about 0.02 to 0.03). The headline names the deciding condition: `REPRODUCED`, `CONTROL NOT CLEAN`, `NOT REPRODUCED (k < 5 ...)` or `INVALID` (harness, count or reboot-check errors); anything but `REPRODUCED` fails the job. Logs, `simctl log show` output and per-second state samples are uploaded as artifacts.
 
 ## Root cause and recommended fix
 
-mlaunch (closed source, tracked with label `mlaunch` in dotnet/macios) runs `Services.DisableSimulatorWatchdogsAsync`, which edits the springboard and frontboard plists and reboots the simulator via `SimulatorDevice.RebootAsync`, on the launch after xharness already installed the app (`BaseOrchestrator.cs:323` installs, `AppRunnerBase.cs:311` `Boot()` is a no-op, then the launch).
+mlaunch (closed source, tracked with label `mlaunch` in dotnet/macios) runs `Services.DisableSimulatorWatchdogsAsync`, which edits the springboard and frontboard plists and reboots the simulator via `SimulatorDevice.RebootAsync`, on the launch after xharness already installed the app ([`BaseOrchestrator.cs#L323`](https://github.com/dotnet/xharness/blob/3aef03a84/src/Microsoft.DotNet.XHarness.Apple/Orchestration/BaseOrchestrator.cs#L323) installs, [`AppRunnerBase.cs#L311`](https://github.com/dotnet/xharness/blob/3aef03a84/src/Microsoft.DotNet.XHarness.Apple/AppOperations/AppRunnerBase.cs#L311) `Boot()` is a no-op, then the launch). The mlaunch internals come from symbol names and strings in the shipped `Xamarin.Hosting.dll`; mlaunch is closed source.
 
 Recommended: disable the watchdogs before xharness installs (or when the simulator is first booted), so no reboot happens between install and launch.
 

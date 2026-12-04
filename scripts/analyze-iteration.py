@@ -2,7 +2,7 @@
 """Prints one JSON line describing a run-iteration.sh output directory.
 
 Lost app = all of: no marker file, FBSOpenApplicationServiceErrorDomain code=4 in the xharness/mlaunch output,
-and "FBSApplicationLibrary) returned nil" in the simulator log read back after the run.
+and 'FBSApplicationLibrary) returned nil for "com.example.watchdogrepro"' in the simulator log read back after the run.
 The sim log is a narrow query; when it did not finish, no-marker + code=4 is "lost app (sim log incomplete)".
 An xharness timeout is its own outcome. Any other missing marker is a different launch failure.
 Times are epoch seconds; the xharness [HH:MM:SS] install line is placed on the day of the start epoch (+1 day past midnight).
@@ -15,7 +15,7 @@ from pathlib import Path
 
 REBOOT_STATES = ("(Shutting Down)", "(Shutdown)", "(Booting)")
 LOST_APP_ERROR = "FBSOpenApplicationServiceErrorDomain, code=4"
-LOST_APP_LIBRARY_LINE = "FBSApplicationLibrary) returned nil"
+LOST_APP_LIBRARY_LINE = 'FBSApplicationLibrary) returned nil for "com.example.watchdogrepro"'
 XHARNESS_TIMEOUT_EXIT_CODES = (124, 70, 90)
 
 
@@ -47,9 +47,9 @@ def find_reboot_times(samples):
     for time, state, pid in samples:
         if state in REBOOT_STATES:
             reboot_times.append(time)
-        elif pid != "none":
-            if previous_pid is not None and pid != previous_pid:
-                reboot_times.append(time)
+        elif pid != "none" and previous_pid is not None and pid != previous_pid:
+            reboot_times.append(time)
+        if pid != "none":
             previous_pid = pid
     return reboot_times
 
