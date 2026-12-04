@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# usage: run-iteration.sh <arm: default|predisabled> <iteration> <results-dir> <app-path>
-# Both arms boot a new simulator, reboot it once and run Settings, so xharness installs on the second boot of both.
+# usage: run-iteration.sh <case: default|predisabled> <iteration> <results-dir> <app-path>
+# Both cases boot a new simulator, reboot it once, launch and close Settings, then run xharness, so xharness installs on the second boot of both.
 # default:     the second boot is a plain reboot, so mlaunch disables the watchdogs and reboots after the install (the bug path).
 # predisabled: the second boot is mlaunch's watchdog-disable reboot, so xharness installs on a simulator that already has them off (the control).
 # A harness problem is written to harness-error.txt; the analyzer reports it and the shard fails.
@@ -69,6 +69,12 @@ boot_and_wait() {
   [ "$LAST_EXIT" -eq 0 ] || fail_iteration "bootstatus exited with $LAST_EXIT"
 }
 
+launch_and_close_settings() {
+  xcrun simctl launch "$udid" "$SETTINGS_BUNDLE_ID" > /dev/null || fail_iteration "launching Settings failed"
+  xcrun simctl terminate "$udid" "$SETTINGS_BUNDLE_ID" 2>/dev/null
+  sleep 2
+}
+
 boot_and_wait
 
 # One sample per second: epoch seconds, simulator state, and the pid of its launchd_sim (a new pid means a new boot).
@@ -87,9 +93,7 @@ sleep 2
 if [ "$ARM" = default ]; then
   xcrun simctl shutdown "$udid" || fail_iteration "simctl shutdown failed"
   boot_and_wait
-  xcrun simctl launch "$udid" "$SETTINGS_BUNDLE_ID" > /dev/null || fail_iteration "launching Settings failed"
-  xcrun simctl terminate "$udid" "$SETTINGS_BUNDLE_ID" 2>/dev/null
-  sleep 2
+  launch_and_close_settings
 else
   mlaunch_version=$(jq -r '.tools["microsoft.dotnet.xharness.cli"].version' "$ROOT/.config/dotnet-tools.json")
   mlaunch="$HOME/.nuget/packages/microsoft.dotnet.xharness.cli/$mlaunch_version/runtimes/any/native/mlaunch/bin/mlaunch"
@@ -108,11 +112,10 @@ else
   pkill -P "$mlaunch_pid" 2>/dev/null
   kill "$mlaunch_pid" 2>/dev/null
   mlaunch_pid=
-  xcrun simctl terminate "$udid" "$SETTINGS_BUNDLE_ID" 2>/dev/null
   xcrun simctl bootstatus "$udid" -b >> "$OUT/bootstatus.log" 2>&1 &
   wait_with_deadline $! 300 || fail_iteration "boot after the pre-disable reboot did not finish in 300 s"
   [ "$LAST_EXIT" -eq 0 ] || fail_iteration "bootstatus after the pre-disable reboot exited with $LAST_EXIT"
-  sleep 2
+  launch_and_close_settings
 fi
 
 rm -f "$OUT/app-started.txt"

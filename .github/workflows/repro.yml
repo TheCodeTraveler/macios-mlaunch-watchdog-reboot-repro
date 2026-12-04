@@ -57,7 +57,7 @@ jobs:
       - name: Build the app
         run: dotnet build -c Debug -bl:msbuild.binlog
 
-      - name: Run the bug and control legs
+      - name: Run the bug and control cases
         run: |
           mkdir -p results
           ./scripts/run-all.sh "$PAIRS_PER_SHARD" "${{ matrix.stress }}" results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app

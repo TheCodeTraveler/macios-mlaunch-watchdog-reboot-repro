@@ -4,7 +4,7 @@
 <expected-pairs> is how many bug and how many control iterations the given files must hold in total:
 PAIRS_PER_SHARD for one shard, 8 x PAIRS_PER_SHARD per load level, 16 x PAIRS_PER_SHARD for both levels.
 shard:  fails on harness errors, wrong counts, the reboot checks and a dirty control.
-pooled: also gates on the lost-app symptom: at least MIN_LOST_BUG_ITERATIONS in the bug leg and none in the control,
+pooled: also gates on the lost-app symptom: at least MIN_LOST_BUG_ITERATIONS in the bug case and none in the control,
         and reports the one-sided Fisher exact p. The headline names the condition that decided the verdict.
 """
 import json
@@ -24,7 +24,7 @@ for path in sys.argv[4:]:
 
 
 def fisher_one_sided(bug_lost, bug_total, control_lost, control_total):
-    """P(at least bug_lost lost apps in the bug leg | pooled losses, both legs equally likely)."""
+    """P(at least bug_lost lost apps in the bug case | pooled losses, both cases equally likely)."""
     total_lost = bug_lost + control_lost
     total = bug_total + control_total
     denominator = comb(total, total_lost)
@@ -63,13 +63,13 @@ if len(bug) != expected_pairs or len(control) != expected_pairs:
 if any(not r["install_seen"] for r in valid):
     invalid.append("an iteration never installed the app, so its reboot checks are vacuous")
 if bug_reboots != len(bug):
-    invalid.append(f"bug leg: reboot after install in {bug_reboots}/{len(bug)}, expected all")
+    invalid.append(f"bug case: reboot after install in {bug_reboots}/{len(bug)}, expected all")
 if bug_reboots_before != len(bug):
-    invalid.append(f"bug leg: reboot before install in {bug_reboots_before}/{len(bug)}, expected all")
+    invalid.append(f"bug case: reboot before install in {bug_reboots_before}/{len(bug)}, expected all")
 if control_reboots_before != len(control):
-    invalid.append(f"control leg: reboot before install in {control_reboots_before}/{len(control)}, expected all")
+    invalid.append(f"control case: reboot before install in {control_reboots_before}/{len(control)}, expected all")
 if control_reboots_after != 0:
-    invalid.append(f"control leg: reboot after install in {control_reboots_after}/{len(control)}, expected none")
+    invalid.append(f"control case: reboot after install in {control_reboots_after}/{len(control)}, expected none")
 
 control_problems = control_lost + control_incomplete + control_timeouts + control_other
 control_not_clean = f"CONTROL NOT CLEAN (lost {control_lost}, lost with sim log incomplete {control_incomplete}, xharness timeout {control_timeouts}, other {control_other})"
@@ -81,14 +81,14 @@ failures = list(invalid)
 if control_problems:
     failures.append(control_not_clean)
 if mode == "pooled" and bug_lost < MIN_LOST_BUG_ITERATIONS:
-    failures.append(f"lost-app symptom: {bug_lost}/{len(bug)} in the bug leg, need at least {MIN_LOST_BUG_ITERATIONS}")
+    failures.append(f"lost-app symptom: {bug_lost}/{len(bug)} in the bug case, need at least {MIN_LOST_BUG_ITERATIONS}")
 
 if invalid:
     deciding = f"INVALID ({len(invalid)} harness, count or reboot-check errors)"
 elif control_problems:
     deciding = control_not_clean
 elif bug_lost < MIN_LOST_BUG_ITERATIONS:
-    deciding = f"NOT REPRODUCED ({bug_lost} < {MIN_LOST_BUG_ITERATIONS} lost apps in the bug leg)"
+    deciding = f"NOT REPRODUCED ({bug_lost} < {MIN_LOST_BUG_ITERATIONS} lost apps in the bug case)"
 else:
     deciding = "REPRODUCED"
 headline = f"**Verdict (pooled): {deciding}: {counts}**" if mode == "pooled" else f"Shard {'FAILED' if failures else 'OK'}: {counts}"
@@ -97,7 +97,7 @@ runtimes = sorted({r["runtime"] for r in records})
 lines = [
     headline,
     "",
-    "| Leg | Check | Required | Observed |",
+    "| Case | Check | Required | Observed |",
     "|---|---|---|---|",
     f"| bug (default) | iterations | {expected_pairs} | {len(bug)} |",
     f"| control (predisabled) | iterations | {expected_pairs} | {len(control)} |",

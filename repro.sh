@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# usage: ./repro.sh [pairs-per-leg=6] [stress: true|false=false]
-# Builds the app, runs the bug and control legs, and prints the pooled verdict.
+# usage: ./repro.sh [pairs-per-case=6] [stress: true|false=false]
+# Builds the app, runs the bug and control cases, and prints the pooled verdict.
 set -euo pipefail
 cd "$(dirname "$0")"
 PAIRS=${1:-6}

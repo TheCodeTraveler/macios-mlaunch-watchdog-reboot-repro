@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# usage: run-all.sh <iterations-per-arm> <stress: true|false> <results-dir> <app-path>
-# Interleaves the two arms so host drift hits both equally.
+# usage: run-all.sh <iterations-per-case> <stress: true|false> <results-dir> <app-path>
+# Interleaves the two cases so host drift hits both equally.
 set -u
 set -o pipefail
 ITERATIONS=$1

@@ -13,7 +13,7 @@ On a Mac with Xcode 27.2 and the iOS simulator runtimes. Prerequisites: .NET SDK
 ./repro.sh
 ```
 
-`./repro.sh [pairs] [stress]` (defaults 6 and false) installs the workload, restores, builds, runs the legs and prints the pooled verdict. The lost-app verdict needs at least 5 lost apps in the bug leg, so a few pairs usually print `NOT REPRODUCED`; CI pools 48 pairs per load level, 96 in all.
+`./repro.sh [pairs] [stress]` (defaults 6 and false) installs the workload, restores, builds, runs the bug and control cases and prints the pooled verdict. The lost-app verdict needs at least 5 lost apps in the bug case, so a few pairs usually print `NOT REPRODUCED`; CI pools 48 pairs per load level, 96 in all.
 
 ## Observed vs expected
 
@@ -27,16 +27,16 @@ On a Mac with Xcode 27.2 and the iOS simulator runtimes. Prerequisites: .NET SDK
 - mlaunch 1.1.156 (`mlaunch --version` prints `Xamarin.Launcher 1.1.156 (refs/heads/main: b025e66)`)
 - Xcode 27.2, newest general iOS simulator runtime on the `xcode-27` runner
 
-## Legs
+## Cases
 
-Each iteration creates a fresh simulator, boots it, reboots it once and runs Settings, then runs `xharness apple run` on a tiny app that writes a marker file and exits, and samples the simulator state and `launchd_sim` pid once per second.
+Each iteration creates a fresh simulator, boots it, reboots it once, launches and closes Settings, then runs `xharness apple run` on a tiny app that writes a marker file and exits, and samples the simulator state and `launchd_sim` pid once per second.
 
-| Leg | What differs | Checked |
+| Case | What differs | Checked |
 |---|---|---|
 | Bug (`default`) | The second boot is a plain reboot; xharness then installs, and mlaunch reboots again to disable the watchdogs | A reboot before the install and another right after it, every iteration |
-| Control (`predisabled`) | The second boot is mlaunch's watchdog-disable reboot (it launches Settings in the background; the repro waits for the reboot to finish, then stops mlaunch) | A reboot before the install; none after it |
+| Control (`predisabled`) | The second boot is mlaunch's watchdog-disable reboot (mlaunch is started with Settings in the background; the repro waits for the reboot to finish, stops mlaunch, then launches and closes Settings itself) | A reboot before the install; none after it |
 
-Both arms install on their second boot, after Settings ran. The only difference is whether the watchdogs were already off, so mlaunch reboots after the install in the bug leg only. The control is also the workaround: pre-disabling the watchdogs before xharness installs.
+Both cases launch and close Settings on their second boot, then install. The only difference is whether the watchdogs were already off, so mlaunch reboots after the install in the bug case only. The control is also the workaround: pre-disabling the watchdogs before xharness installs.
 
 The app writes a marker file to a host path passed with `--set-env` (xharness uninstalls the app when the run ends).
 
@@ -44,7 +44,7 @@ The app writes a marker file to a host path passed with `--set-env` (xharness un
 
 ## CI
 
-A push runs 1 pair per shard as a smoke test (a README-only push runs nothing); a manual dispatch with `pairs_per_shard` runs the full matrix. The stressed level runs 3 busy loops per CPU plus disk writes. Each iteration records `uptime` before the launch. Per load level (idle, CPU and disk stressed), 8 shards of 6 bug and control pairs run in parallel. Each shard fails only on harness or invariant errors (reboot checks). The `aggregate` job requires all 8 shards per load level with full counts, pools them and gates on the symptom: at least 5 lost apps pooled in the bug leg against 0 in the control, with the one-sided Fisher exact p reported (5 vs 0 gives p of about 0.02 to 0.03). The headline names the deciding condition: `REPRODUCED`, `CONTROL NOT CLEAN`, `NOT REPRODUCED (k < 5 ...)` or `INVALID` (harness, count or reboot-check errors); anything but `REPRODUCED` fails the job. Logs, `simctl log show` output and per-second state samples are uploaded as artifacts.
+A push runs 1 pair per shard as a smoke test (a README-only push runs nothing); a manual dispatch with `pairs_per_shard` runs the full matrix. The stressed level runs 3 busy loops per CPU plus disk writes. Each iteration records `uptime` before the launch. Per load level (idle, CPU and disk stressed), 8 shards of 6 bug and control pairs run in parallel. Each shard fails only on harness or invariant errors (reboot checks). The `aggregate` job requires all 8 shards per load level with full counts, pools them and gates on the symptom: at least 5 lost apps pooled in the bug case against 0 in the control, with the one-sided Fisher exact p reported (5 vs 0 gives p of about 0.02 to 0.03). The headline names the deciding condition: `REPRODUCED`, `CONTROL NOT CLEAN`, `NOT REPRODUCED (k < 5 ...)` or `INVALID` (harness, count or reboot-check errors); anything but `REPRODUCED` fails the job. Logs, `simctl log show` output and per-second state samples are uploaded as artifacts.
 
 ## Root cause and recommended fix
 
