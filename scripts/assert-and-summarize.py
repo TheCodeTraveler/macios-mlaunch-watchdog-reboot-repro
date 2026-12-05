@@ -68,10 +68,6 @@ if len(bug) != expected_pairs or len(control) != expected_pairs:
     invalid.append(f"expected {expected_pairs} bug and {expected_pairs} control iterations, found bug={len(bug)} control={len(control)}")
 if any(not r["install_seen"] for r in valid):
     invalid.append("an iteration never installed the app, so its reboot checks are vacuous")
-if bug_simulator_app != len(bug):
-    invalid.append(f"bug case: Simulator.app running before xharness in {bug_simulator_app}/{len(bug)}, expected all")
-if control_simulator_app != len(control):
-    invalid.append(f"control case: Simulator.app running before xharness in {control_simulator_app}/{len(control)}, expected all")
 if bug_reboots != len(bug):
     invalid.append(f"bug case: reboot after install in {bug_reboots}/{len(bug)}, expected all")
 if bug_reboots_before != len(bug):
@@ -115,8 +111,8 @@ lines = [
     f"| bug (default) | reboot before install | all | {bug_reboots_before}/{len(bug)} |",
     f"| control (predisabled) | reboot before install | all | {control_reboots_before}/{len(control)} |",
     f"| control (predisabled) | reboot after install | none | {control_reboots_after}/{len(control)} |",
-    f"| bug (default) | Simulator.app running before xharness | all | {bug_simulator_app}/{len(bug)} |",
-    f"| control (predisabled) | Simulator.app running before xharness | all | {control_simulator_app}/{len(control)} |",
+    f"| bug (default) | Simulator.app running before xharness (reported) | n/a | {bug_simulator_app}/{len(bug)} |",
+    f"| control (predisabled) | Simulator.app running before xharness (reported) | n/a | {control_simulator_app}/{len(control)} |",
     f"| bug (default) | lost app | at least {MIN_LOST_BUG_ITERATIONS} pooled | {bug_lost}/{len(bug)} |",
     f"| control (predisabled) | lost app | 0 | {control_lost}/{len(control)} |",
     f"| bug (default) | lost app (sim log incomplete, reported) | n/a | {bug_incomplete}/{len(bug)} |",

@@ -31,7 +31,7 @@ On a Mac with Xcode 27.2 and the iOS simulator runtimes. Prerequisites: .NET SDK
 
 Each iteration creates a fresh simulator, boots it, reboots it once, launches and closes Settings, then runs `xharness apple run` on a tiny app that writes a marker file and exits, and samples the simulator state and `launchd_sim` pid once per second.
 
-One discarded warm-up iteration runs first on each runner, so the runtime's first boot and mlaunch's first run, which opens Simulator.app, do not fall in the first bug iteration. Its files stay in the artifacts, not in `results.jsonl`, and a result is INVALID unless Simulator.app is running before xharness starts in every counted iteration.
+One discarded warm-up iteration runs first on each runner, so the runtime's first boot and mlaunch's first run do not fall in the first bug iteration. Its files stay in the artifacts, not in `results.jsonl`, and each iteration records whether Simulator.app is running before xharness starts (reported only: the hosted runner has no display, so it never opens there).
 
 | Case | What differs | Checked |
 |---|---|---|
@@ -46,7 +46,7 @@ The app writes a marker file to a host path passed with `--set-env` (xharness un
 
 ## CI
 
-A push runs 1 pair per shard as a smoke test (a README-only push runs nothing); it almost always ends `NOT REPRODUCED`, so a push run is red by design; a manual dispatch with `pairs_per_shard` runs the full matrix. The stressed level runs 3 busy loops per CPU plus disk writes. The two cases alternate which goes first each iteration. Each iteration records `uptime` before the launch. Per load level (idle, CPU and disk stressed), 8 shards of 6 bug and control pairs run in parallel. Each shard fails on harness, count, reboot, Simulator.app or dirty-control errors. The `aggregate` job requires all 8 shards per load level with full counts, pools them and gates on the symptom: at least 5 lost apps pooled in the bug case against 0 in the control, with the one-sided Fisher exact p reported (5 vs 0 gives p of about 0.03). The headline names the deciding condition: `REPRODUCED`, `CONTROL NOT CLEAN`, `NOT REPRODUCED (k < 5 ...)` or `INVALID` (harness, count or reboot-check errors); anything but `REPRODUCED` fails the job. Logs, `simctl log show` output and per-second state samples are uploaded as artifacts.
+A push runs 1 pair per shard as a smoke test (a README-only push runs nothing); it almost always ends `NOT REPRODUCED`, so a push run is red by design; a manual dispatch with `pairs_per_shard` runs the full matrix. The stressed level runs 3 busy loops per CPU plus disk writes. The two cases alternate which goes first each iteration. Each iteration records `uptime` before the launch. Per load level (idle, CPU and disk stressed), 8 shards of 6 bug and control pairs run in parallel. Each shard fails on harness, count, reboot or dirty-control errors. The `aggregate` job requires all 8 shards per load level with full counts, pools them and gates on the symptom: at least 5 lost apps pooled in the bug case against 0 in the control, with the one-sided Fisher exact p reported (5 vs 0 gives p of about 0.03). The headline names the deciding condition: `REPRODUCED`, `CONTROL NOT CLEAN`, `NOT REPRODUCED (k < 5 ...)` or `INVALID` (harness, count or reboot-check errors); anything but `REPRODUCED` fails the job. Logs, `simctl log show` output and per-second state samples are uploaded as artifacts.
 
 ## Root cause and recommended fix
 
