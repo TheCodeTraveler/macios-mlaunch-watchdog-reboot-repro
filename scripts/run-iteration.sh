@@ -175,7 +175,7 @@ date +%s > "$OUT/xharness-start-epoch.txt"
 uptime > "$OUT/load-average.txt"
 dotnet xharness apple run --app "$APP" --target ios-simulator-64 --device "$udid" \
   --set-env="WATCHDOG_REPRO_MARKER=$OUT/app-started.txt" \
-  --expected-exit-code 0 --timeout 00:10:00 --output-directory "$OUT/xharness" --verbosity=Debug \
+  --expected-exit-code 0 --launch-timeout 00:10:00 --timeout 00:10:00 --output-directory "$OUT/xharness" --verbosity=Debug \
   > "$OUT/xharness-console.log" 2>&1 &
 if wait_with_deadline $! 900; then echo "$LAST_EXIT" > "$OUT/xharness-exit.txt"; else echo 124 > "$OUT/xharness-exit.txt"; fi
 date +%s > "$OUT/xharness-end-epoch.txt"

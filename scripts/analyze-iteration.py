@@ -19,6 +19,8 @@ LOST_APP_ERROR = "FBSOpenApplicationServiceErrorDomain, code=4"
 LOST_APP_LIBRARY_LINE = 'FBSApplicationLibrary) returned nil for "com.example.watchdogrepro"'
 XHARNESS_SCRIPT_DEADLINE_EXIT_CODE = 124
 XHARNESS_TIMED_OUT_LINE = "Run timed out after"
+XHARNESS_LAUNCH_TIMEOUT_EXIT_CODE = 90
+XHARNESS_LAUNCH_TIMED_OUT_LINE = "failed to launch in time"
 WATCHDOGS_NOT_DISABLED_LINE = "watchdogs are not disabled"
 WATCHDOGS_DISABLED_LINE = "Successfully disabled simulator watchdogs"
 
@@ -76,9 +78,10 @@ install_time = install_epoch(install_match.group(1), start_epoch) if install_mat
 
 samples = []
 for line in read_text(iteration_dir / "watch.log").splitlines():
-    parts = line.split(" ", 2)
-    if len(parts) == 3 and parts[0].isdigit():
-        samples.append((int(parts[0]), parts[1], parts[2]))
+    epoch_and_rest = line.split(" ", 1)
+    if len(epoch_and_rest) == 2 and epoch_and_rest[0].isdigit() and " " in epoch_and_rest[1]:
+        state, pid = epoch_and_rest[1].rsplit(" ", 1)
+        samples.append((int(epoch_and_rest[0]), state, pid))
 
 end_text = read_text(iteration_dir / "xharness-end-epoch.txt").strip()
 end_epoch = int(end_text) if end_text.isdigit() else None
@@ -104,7 +107,9 @@ no_marker_code_4 = (not app_ran) and LOST_APP_ERROR in launch_output
 lost_app = no_marker_code_4 and LOST_APP_LIBRARY_LINE in sim_log
 lost_app_sim_log_incomplete = no_marker_code_4 and not lost_app and not sim_log_complete
 xharness_timeout = (not app_ran) and not lost_app and not lost_app_sim_log_incomplete and (
-    xharness_exit == XHARNESS_SCRIPT_DEADLINE_EXIT_CODE or XHARNESS_TIMED_OUT_LINE in launch_output
+    xharness_exit in (XHARNESS_SCRIPT_DEADLINE_EXIT_CODE, XHARNESS_LAUNCH_TIMEOUT_EXIT_CODE)
+    or XHARNESS_TIMED_OUT_LINE in launch_output
+    or XHARNESS_LAUNCH_TIMED_OUT_LINE in launch_output
 )
 
 result = {

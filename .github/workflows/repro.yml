@@ -16,8 +16,8 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  # A push runs 1 pair per shard as a smoke test; the full run is a manual dispatch.
-  PAIRS_PER_SHARD: ${{ inputs.pairs_per_shard || (github.event_name == 'push' && '1') || '6' }}
+  # Every run is the full matrix unless a dispatch lowers pairs_per_shard; the WF2 waiter finds runs by commit, so one run per commit.
+  PAIRS_PER_SHARD: ${{ inputs.pairs_per_shard || '6' }}
 
 jobs:
   repro:

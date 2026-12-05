@@ -59,4 +59,11 @@ printf 'Successfully disabled simulator watchdogs\nwatchdogs are not disabled\n'
 hung_record=$(python3 "$HERE/analyze-iteration.py" "$HUNG")
 echo "$hung_record"
 echo "$hung_record" | jq -e '.xharness_timeout == true and .other_launch_failure == false and .settings_hangs == 1 and .predisable_disabled_lines == 1 and .predisable_not_disabled_lines == 1' > /dev/null
+TIMEOUT90=$WORK/default-4
+cp -R "$DIR" "$TIMEOUT90"
+echo false > "$TIMEOUT90/app-ran.txt"
+echo 90 > "$TIMEOUT90/xharness-exit.txt"
+echo "[$(date +%H:%M:%S)] error: Application failed to launch in time" >> "$TIMEOUT90/xharness-console.log"
+t90_record=$(python3 "$HERE/analyze-iteration.py" "$TIMEOUT90")
+echo "$t90_record" | jq -e '.xharness_timeout == true and .other_launch_failure == false' > /dev/null
 echo "analyzer test OK"
