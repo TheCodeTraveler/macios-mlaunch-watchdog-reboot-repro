@@ -24,11 +24,11 @@ if [ "$STRESS" = true ]; then
 fi
 trap 'kill ${stress_pids[@]+"${stress_pids[@]}"} 2>/dev/null; rm -f "$STRESS_FILE"' EXIT
 
-# Discarded warm-up: the first boot and first mlaunch run on a runner open Simulator.app, which would otherwise hit only the first bug iteration.
+# Discarded warm-up: the first boot and first mlaunch run on a runner open the simulator app (DeviceHub.app), which would otherwise hit only the first bug iteration.
 echo "::group::warm-up (not counted)"
 mkdir -p "$RESULTS/warmup"
 "$HERE/run-iteration.sh" predisabled 0 "$RESULTS/warmup" "$APP"
-for file in harness-error.txt xharness-exit.txt app-ran.txt simulator-app-running.txt; do
+for file in harness-error.txt xharness-exit.txt app-ran.txt simulator-app-running.txt settings-hangs.txt; do
   echo "warm-up $file: $(cat "$RESULTS/warmup/predisabled-0/$file" 2>/dev/null || echo missing)"
 done
 echo "::endgroup::"

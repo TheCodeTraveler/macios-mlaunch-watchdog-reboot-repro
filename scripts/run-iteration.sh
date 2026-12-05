@@ -4,6 +4,8 @@
 # default:     the second boot is a plain reboot, so mlaunch disables the watchdogs and reboots after the install (the bug path).
 # predisabled: the second boot is mlaunch's watchdog-disable reboot, so xharness installs on a simulator that already has them off (the control).
 # A harness problem is written to harness-error.txt; the analyzer reports it and the shard fails.
+# steps.log has one epoch-stamped line per step, so a hung step shows which one it was.
+# A Settings launch or terminate that hangs is retried once on a fresh simulator; settings-hangs.txt counts the hangs.
 set -u
 ARM=$1
 ITER=$2
@@ -13,6 +15,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 SETTINGS_BUNDLE_ID=com.apple.Preferences
 mkdir -p "$OUT"
+
+step() { echo "$(date +%s) $*" >> "$OUT/steps.log"; }
 
 export XHARNESS_LOG_WITH_TIMESTAMPS=true XHARNESS_DISABLE_COLORED_OUTPUT=true
 
@@ -50,78 +54,123 @@ simulator_launchd_pid() {
 
 runtime=$(xcrun simctl list -j runtimes | jq -r '[.runtimes[] | select(.platform == "iOS" and .isAvailable and (.identifier | test("^com\\.apple\\.CoreSimulator\\.SimRuntime\\.iOS-[0-9]+-[0-9]+$")))] | sort_by(.version | split(".") | map(tonumber)) | last | .identifier')
 device_type=$(xcrun simctl list -j runtimes | jq -r --arg id "$runtime" '[.runtimes[] | select(.identifier == $id)][0].supportedDeviceTypes | map(select(.productFamily == "iPhone")) | first | .identifier')
-udid=$(xcrun simctl create "WatchdogRepro-$ARM-$ITER" "$device_type" "$runtime")
-[ -n "$udid" ] || fail_iteration "simctl create failed"
-echo "$runtime $udid" > "$OUT/simulator.txt"
 
-cleanup() {
+udid=
+watcher_pid=
+mlaunch_pid=
+
+discard_simulator() {
   [ -n "${watcher_pid:-}" ] && kill "$watcher_pid" 2>/dev/null
+  watcher_pid=
   [ -n "${mlaunch_pid:-}" ] && { pkill -P "$mlaunch_pid" 2>/dev/null; kill "$mlaunch_pid" 2>/dev/null; }
-  xcrun simctl shutdown "$udid" 2>/dev/null
-  xcrun simctl delete "$udid" 2>/dev/null
+  mlaunch_pid=
+  if [ -n "$udid" ]; then
+    xcrun simctl shutdown "$udid" 2>/dev/null
+    xcrun simctl delete "$udid" 2>/dev/null
+  fi
+  udid=
 }
-trap cleanup EXIT
+trap discard_simulator EXIT
 
 boot_and_wait() {
+  step "boot $udid"
   xcrun simctl boot "$udid" || fail_iteration "simctl boot failed"
   xcrun simctl bootstatus "$udid" -b >> "$OUT/bootstatus.log" 2>&1 &
   wait_with_deadline $! 300 || fail_iteration "boot did not finish in 300 s"
   [ "$LAST_EXIT" -eq 0 ] || fail_iteration "bootstatus exited with $LAST_EXIT"
+  step "boot finished"
 }
 
+# Returns 1 when the launch or terminate hangs, so the caller can start over on a fresh simulator.
 launch_and_close_settings() {
-  xcrun simctl launch "$udid" "$SETTINGS_BUNDLE_ID" > /dev/null || fail_iteration "launching Settings failed"
-  xcrun simctl terminate "$udid" "$SETTINGS_BUNDLE_ID" 2>/dev/null
+  step "launch Settings"
+  xcrun simctl launch "$udid" "$SETTINGS_BUNDLE_ID" > /dev/null &
+  wait_with_deadline $! 120 || return 1
+  [ "$LAST_EXIT" -eq 0 ] || fail_iteration "launching Settings failed"
+  step "terminate Settings"
+  xcrun simctl terminate "$udid" "$SETTINGS_BUNDLE_ID" 2>/dev/null &
+  wait_with_deadline $! 60 || return 1
   sleep 2
+  step "Settings closed"
 }
 
-boot_and_wait
+# Creates a simulator, boots it, reboots it once (default) or pre-disables the watchdogs (predisabled), then closes Settings.
+prepare_simulator() {
+  udid=$(xcrun simctl create "WatchdogRepro-$ARM-$ITER" "$device_type" "$runtime")
+  [ -n "$udid" ] || fail_iteration "simctl create failed"
+  echo "$runtime $udid" > "$OUT/simulator.txt"
+  step "created $udid"
 
-# One sample per second: epoch seconds, simulator state, and the pid of its launchd_sim (a new pid means a new boot).
-# It starts before the second boot so that reboot is recorded too.
-(
-  while true; do
-    state=$(simulator_state)
-    pid=$(simulator_launchd_pid)
-    echo "$(date +%s) ${state:-(unknown)} ${pid:-none}" >> "$OUT/watch.log"
-    sleep 1
-  done
-) &
-watcher_pid=$!
-sleep 2
-
-if [ "$ARM" = default ]; then
-  xcrun simctl shutdown "$udid" || fail_iteration "simctl shutdown failed"
   boot_and_wait
-  launch_and_close_settings
-else
-  mlaunch_version=$(jq -r '.tools["microsoft.dotnet.xharness.cli"].version' "$ROOT/.config/dotnet-tools.json")
-  mlaunch="$HOME/.nuget/packages/microsoft.dotnet.xharness.cli/$mlaunch_version/runtimes/any/native/mlaunch/bin/mlaunch"
-  [ -x "$mlaunch" ] || fail_iteration "pinned mlaunch missing: $mlaunch"
-  baseline_pid=$(simulator_launchd_pid)
-  [ -n "$baseline_pid" ] || fail_iteration "no launchd_sim before the pre-disable"
-  # mlaunch launches with `simctl launch --console` and Settings never exits, so it runs in the background.
-  "$mlaunch" -v --launchsimbundleid "$SETTINGS_BUNDLE_ID" --device ":v2:udid=$udid" --sdkroot "$(xcode-select -p)" > "$OUT/predisable-mlaunch.log" 2>&1 &
-  mlaunch_pid=$!
-  waited=0
-  until grep -q "Launched" "$OUT/predisable-mlaunch.log" \
-    || { new_pid=$(simulator_launchd_pid); [ -n "$new_pid" ] && [ "$new_pid" != "$baseline_pid" ] && [ "$(simulator_state)" = "(Booted)" ]; }; do
-    [ "$waited" -ge 420 ] && fail_iteration "pre-disable reboot not seen within 420 s"
-    sleep 1
-    waited=$((waited + 1))
-  done
-  pkill -P "$mlaunch_pid" 2>/dev/null
-  kill "$mlaunch_pid" 2>/dev/null
-  mlaunch_pid=
-  xcrun simctl bootstatus "$udid" -b >> "$OUT/bootstatus.log" 2>&1 &
-  wait_with_deadline $! 300 || fail_iteration "boot after the pre-disable reboot did not finish in 300 s"
-  [ "$LAST_EXIT" -eq 0 ] || fail_iteration "bootstatus after the pre-disable reboot exited with $LAST_EXIT"
-  launch_and_close_settings
-fi
+
+  # One sample per second: epoch seconds, simulator state, and the pid of its launchd_sim (a new pid means a new boot).
+  # It starts before the second boot so that reboot is recorded too.
+  (
+    while true; do
+      state=$(simulator_state)
+      pid=$(simulator_launchd_pid)
+      echo "$(date +%s) ${state:-(unknown)} ${pid:-none}" >> "$OUT/watch.log"
+      sleep 1
+    done
+  ) &
+  watcher_pid=$!
+  sleep 2
+
+  if [ "$ARM" = default ]; then
+    step "shutdown for the second boot"
+    xcrun simctl shutdown "$udid" || fail_iteration "simctl shutdown failed"
+    boot_and_wait
+    launch_and_close_settings
+  else
+    mlaunch_version=$(jq -r '.tools["microsoft.dotnet.xharness.cli"].version' "$ROOT/.config/dotnet-tools.json")
+    mlaunch="$HOME/.nuget/packages/microsoft.dotnet.xharness.cli/$mlaunch_version/runtimes/any/native/mlaunch/bin/mlaunch"
+    [ -x "$mlaunch" ] || fail_iteration "pinned mlaunch missing: $mlaunch"
+    baseline_pid=$(simulator_launchd_pid)
+    [ -n "$baseline_pid" ] || fail_iteration "no launchd_sim before the pre-disable"
+    step "pre-disable mlaunch start"
+    # mlaunch launches with `simctl launch --console` and Settings never exits, so it runs in the background.
+    "$mlaunch" -v --launchsimbundleid "$SETTINGS_BUNDLE_ID" --device ":v2:udid=$udid" --sdkroot "$(xcode-select -p)" > "$OUT/predisable-mlaunch.log" 2>&1 &
+    mlaunch_pid=$!
+    waited=0
+    until grep -q "Launched" "$OUT/predisable-mlaunch.log" \
+      || { new_pid=$(simulator_launchd_pid); [ -n "$new_pid" ] && [ "$new_pid" != "$baseline_pid" ] && [ "$(simulator_state)" = "(Booted)" ]; }; do
+      [ "$waited" -ge 420 ] && fail_iteration "pre-disable reboot not seen within 420 s"
+      sleep 1
+      waited=$((waited + 1))
+    done
+    pkill -P "$mlaunch_pid" 2>/dev/null
+    kill "$mlaunch_pid" 2>/dev/null
+    mlaunch_pid=
+    step "pre-disable reboot seen"
+    xcrun simctl bootstatus "$udid" -b >> "$OUT/bootstatus.log" 2>&1 &
+    wait_with_deadline $! 300 || fail_iteration "boot after the pre-disable reboot did not finish in 300 s"
+    [ "$LAST_EXIT" -eq 0 ] || fail_iteration "bootstatus after the pre-disable reboot exited with $LAST_EXIT"
+    step "boot after the pre-disable reboot finished"
+    launch_and_close_settings
+  fi
+}
+
+settings_hangs=0
+until prepare_simulator; do
+  settings_hangs=$((settings_hangs + 1))
+  echo "$settings_hangs" > "$OUT/settings-hangs.txt"
+  step "Settings launch hung (attempt $settings_hangs)"
+  [ "$settings_hangs" -ge 2 ] && fail_iteration "Settings launch hung on both attempts"
+  mv "$OUT/watch.log" "$OUT/watch-attempt-$settings_hangs.log" 2>/dev/null
+  rm -f "$OUT/predisable-mlaunch.log"
+  discard_simulator
+done
+echo "$settings_hangs" > "$OUT/settings-hangs.txt"
 
 rm -f "$OUT/app-started.txt"
-# mlaunch opens Simulator.app itself; an iteration where it is not yet open at this point is not comparable.
-if pgrep -x Simulator > /dev/null; then echo true > "$OUT/simulator-app-running.txt"; else echo false > "$OUT/simulator-app-running.txt"; fi
+# Xcode 27 has DeviceHub.app (bundle ID com.apple.dt.Devices, executable DevicesTrampoline) in place of Simulator.app, and mlaunch opens it itself.
+# Reported only: the iteration is still comparable when it is not open.
+if pgrep -x Simulator > /dev/null || pgrep -x DevicesTrampoline > /dev/null || pgrep -f "DeviceHub.app" > /dev/null; then
+  echo true > "$OUT/simulator-app-running.txt"
+else
+  echo false > "$OUT/simulator-app-running.txt"
+fi
+step "xharness start"
 date +%s > "$OUT/xharness-start-epoch.txt"
 uptime > "$OUT/load-average.txt"
 dotnet xharness apple run --app "$APP" --target ios-simulator-64 --device "$udid" \
@@ -129,6 +178,8 @@ dotnet xharness apple run --app "$APP" --target ios-simulator-64 --device "$udid
   --expected-exit-code 0 --timeout 00:10:00 --output-directory "$OUT/xharness" --verbosity=Debug \
   > "$OUT/xharness-console.log" 2>&1 &
 if wait_with_deadline $! 900; then echo "$LAST_EXIT" > "$OUT/xharness-exit.txt"; else echo 124 > "$OUT/xharness-exit.txt"; fi
+date +%s > "$OUT/xharness-end-epoch.txt"
+step "xharness end"
 sleep 3
 
 # The live log stream dies at the reboot, so the lines that classify a lost app are read back afterwards.
@@ -142,6 +193,10 @@ if [ "${FULL_SIM_LOG:-false}" = true ]; then
   xcrun simctl spawn "$udid" log show --last 15m 2>&1 | gzip > "$OUT/sim-log-full.log.gz" &
   wait_with_deadline $! 300 || true
 fi
+
+# The watcher keeps sampling through the log reads so a late shutdown is reported; the analyzer counts only samples up to xharness-end-epoch.txt as the launch step.
+[ -n "${watcher_pid:-}" ] && kill "$watcher_pid" 2>/dev/null
+watcher_pid=
 
 if [ -f "$OUT/app-started.txt" ]; then
   echo true > "$OUT/app-ran.txt"

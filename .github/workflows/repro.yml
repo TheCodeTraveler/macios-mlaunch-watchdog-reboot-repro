@@ -21,7 +21,7 @@ env:
 
 jobs:
   repro:
-    name: repro (host load ${{ matrix.stress && 'stressed' || 'idle' }}, shard ${{ matrix.shard }})
+    name: repro (host load ${{ matrix.stress && 'added load' || 'no added load' }}, shard ${{ matrix.shard }})
     # Only this runner image ships Xcode 27.x with the iOS 27 simulator runtimes.
     runs-on: xcode-27
     timeout-minutes: 300
@@ -67,7 +67,7 @@ jobs:
           code=0
           python3 scripts/assert-and-summarize.py shard results/summary.md "$PAIRS_PER_SHARD" results/results.jsonl > /dev/null || code=$?
           {
-            echo "### Host load: ${{ matrix.stress && 'stressed' || 'idle' }}, shard ${{ matrix.shard }}"
+            echo "### Host load: ${{ matrix.stress && 'added load' || 'no added load' }}, shard ${{ matrix.shard }}"
             cat results/summary.md
           } >> "$GITHUB_STEP_SUMMARY"
           exit $code
@@ -76,7 +76,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: repro-logs-${{ matrix.stress && 'stressed' || 'idle' }}-${{ matrix.shard }}
+          name: repro-logs-${{ matrix.stress && 'added-load' || 'no-added-load' }}-${{ matrix.shard }}
           path: |
             msbuild.binlog
             results/
@@ -100,13 +100,13 @@ jobs:
         run: |
           code=0
           python3 scripts/assert-and-summarize.py pooled summary.md "$((16 * PAIRS_PER_SHARD))" shards/*/results/results.jsonl > /dev/null || code=$?
-          for load in idle stressed; do
+          for load in no-added-load added-load; do
             python3 scripts/assert-and-summarize.py pooled "summary-$load.md" "$((8 * PAIRS_PER_SHARD))" shards/repro-logs-"$load"-*/results/results.jsonl > /dev/null || true
           done
           {
             echo "## Pooled verdict"
             cat summary.md
-            for load in idle stressed; do
+            for load in no-added-load added-load; do
               echo "### Host load: $load only"
               head -1 "summary-$load.md"
             done

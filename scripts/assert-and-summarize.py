@@ -58,10 +58,18 @@ bug_timeouts = count(bug, "xharness_timeout")
 control_timeouts = count(control, "xharness_timeout")
 bug_other = count(bug, "other_launch_failure")
 control_other = count(control, "other_launch_failure")
-bug_not_disabled = count(bug, "watchdogs_not_disabled_lines")
-control_not_disabled = count(control, "watchdogs_not_disabled_lines")
-bug_already_disabled = count(bug, "watchdogs_already_disabled_lines")
-control_already_disabled = count(control, "watchdogs_already_disabled_lines")
+control_not_disabled = count(control, "predisable_not_disabled_lines")
+control_disabled = count(control, "predisable_disabled_lines")
+bug_late_shutdown = count(bug, "late_shutdown_after_launch_step")
+control_late_shutdown = count(control, "late_shutdown_after_launch_step")
+bug_settings_hangs = count(bug, "settings_hangs")
+control_settings_hangs = count(control, "settings_hangs")
+
+
+def load_text(group):
+    loads = sorted(r["load_average_1m"] for r in group if r.get("load_average_1m") is not None)
+    return f"median {loads[len(loads) // 2]:.0f}, range {loads[0]:.0f}-{loads[-1]:.0f}" if loads else "not recorded"
+
 
 invalid = [f"{r['arm']} iteration {r['iteration']}: {r['harness_error']}" for r in harness_errors]
 if len(bug) != expected_pairs or len(control) != expected_pairs:
@@ -111,8 +119,8 @@ lines = [
     f"| bug (default) | reboot before install | all | {bug_reboots_before}/{len(bug)} |",
     f"| control (predisabled) | reboot before install | all | {control_reboots_before}/{len(control)} |",
     f"| control (predisabled) | reboot after install | none | {control_reboots_after}/{len(control)} |",
-    f"| bug (default) | Simulator.app running before xharness (reported) | n/a | {bug_simulator_app}/{len(bug)} |",
-    f"| control (predisabled) | Simulator.app running before xharness (reported) | n/a | {control_simulator_app}/{len(control)} |",
+    f"| bug (default) | simulator app (DeviceHub.app or Simulator.app) running before xharness (reported) | n/a | {bug_simulator_app}/{len(bug)} |",
+    f"| control (predisabled) | simulator app (DeviceHub.app or Simulator.app) running before xharness (reported) | n/a | {control_simulator_app}/{len(control)} |",
     f"| bug (default) | lost app | at least {MIN_LOST_BUG_ITERATIONS} pooled | {bug_lost}/{len(bug)} |",
     f"| control (predisabled) | lost app | 0 | {control_lost}/{len(control)} |",
     f"| bug (default) | lost app (sim log incomplete, reported) | n/a | {bug_incomplete}/{len(bug)} |",
@@ -121,8 +129,13 @@ lines = [
     f"| control (predisabled) | xharness timeout | 0 | {control_timeouts}/{len(control)} |",
     f"| bug (default) | other launch failure (reported) | n/a | {bug_other}/{len(bug)} |",
     f"| control (predisabled) | other launch failure | 0 | {control_other}/{len(control)} |",
-    f"| bug (default) | mlaunch lines 'watchdogs are not disabled' / 'already disabled' (reported) | n/a | {bug_not_disabled} / {bug_already_disabled} |",
-    f"| control (predisabled) | mlaunch lines 'watchdogs are not disabled' / 'already disabled' (reported) | n/a | {control_not_disabled} / {control_already_disabled} |",
+    f"| control (predisabled) | pre-disable mlaunch lines 'watchdogs are not disabled' / 'Successfully disabled simulator watchdogs' (reported) | n/a | {control_not_disabled} / {control_disabled} |",
+    f"| bug (default) | shutdown or reboot after the launch step (reported) | n/a | {bug_late_shutdown}/{len(bug)} |",
+    f"| control (predisabled) | shutdown or reboot after the launch step (reported) | n/a | {control_late_shutdown}/{len(control)} |",
+    f"| bug (default) | Settings launch hung and was retried (reported) | n/a | {bug_settings_hangs}/{len(bug)} |",
+    f"| control (predisabled) | Settings launch hung and was retried (reported) | n/a | {control_settings_hangs}/{len(control)} |",
+    f"| bug (default) | 1-minute load average before xharness (reported) | n/a | {load_text(bug)} |",
+    f"| control (predisabled) | 1-minute load average before xharness (reported) | n/a | {load_text(control)} |",
     "",
     f"Runtime: {', '.join(runtimes)}",
 ]
