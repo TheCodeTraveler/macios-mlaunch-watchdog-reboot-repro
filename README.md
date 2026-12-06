@@ -40,9 +40,9 @@ The reset case runs xharness's `--reset-simulator`, which kills CoreSimulatorSer
     | | Bug | Control |
     |---|---|---|
     | Reboot after the install | 48/48 | 0/48 |
-    | Install to xharness end, seconds | median 158 (94-207) | median 20 (10-47) |
-    | Launch step, seconds | median 143 (88-198) | median 14 (8-22) |
     | Install to the log stream's simctl exit, seconds | median 7 (2-25) | none |
+    | Launch step, seconds | median 143 (88-198) | median 14 (8-22) |
+    | Install to xharness end, seconds | median 158 (94-207) | median 20 (10-47) |
     | App's line in `xharness/WatchdogRepro.log` | 0/48 | 48/48 |
 
 - xharness exited 0 in all 30 run 5 bug and control iterations. Both cases logged `Failed to determine the exit code` for all three logs and then `0 assumed`, so this repo shows no effect on the exit code.
@@ -55,13 +55,12 @@ Scope: a fresh, already-booted simulator only. The watchdog settings persist, so
 - .NET SDK 11.0.100, iOS workload set 11.0.100.1 (installs `Microsoft.NET.Sdk.iOS` 27.2.11039)
 - `Microsoft.DotNet.XHarness.CLI` 11.0.0-prerelease.26569.1 (bundles mlaunch; xharness main 3aef03a84ca48d693e99157858c6d5d1f0b9ee57)
 - mlaunch 1.1.156 (`mlaunch --version` prints `Xamarin.Launcher 1.1.156 (refs/heads/main: b025e66)`)
-- Xcode 27.2, newest general iOS simulator runtime on the `xcode-27` runner
 - Runner image `xcode-27-arm64` 20261123.0387.2, macOS 27.0.1 (26A434), Xcode 27.2 (27B52), 3 vCPU
 - iOS 27.2 simulator runtime (`com.apple.CoreSimulator.SimRuntime.iOS-27-2`), iPhone 18 Pro device type
 
 ## Cases
 
-Each iteration creates a fresh simulator, boots it, reboots it once, launches and closes Settings, then runs `xharness apple run` on a tiny app that writes a marker file and exits, and samples the simulator state and `launchd_sim` pid about once per second (gaps of a few seconds inside the xharness window, and longer outside it, occur on the loaded runner). A sample counts as a reboot when the simulator is `Shutting Down`, `Shutdown` or `Booting`, or when its `launchd_sim` pid differs from the previous sample's. The first comparison uses a pid read just before the second boot, so a reboot that falls between two samples still counts.
+Each iteration creates a fresh simulator, boots it, reboots it once, launches and closes Settings, then runs `xharness apple run` on a tiny app that writes a marker file and exits, and samples the simulator state and `launchd_sim` pid about every 2 s while the simulator is up (one `simctl` query, then a 1 s sleep). Around a reboot or a reset, `simctl` stalls and the gaps grow: the largest gap inside the xharness window was 38-200 s in the bug case (median 75 s) and 70-321 s in the reset case, against 3-17 s in the control (run 5; run 4's bug case with no added load: 46-139 s). A sample counts as a reboot when the simulator is `Shutting Down`, `Shutdown` or `Booting`, or when its `launchd_sim` pid differs from the previous sample's. The first comparison uses a pid read just before the second boot, so a reboot that falls between two samples still counts.
 
 One discarded warm-up iteration runs first on each runner, so the runtime's first boot and mlaunch's first run do not fall in the first bug iteration. Its files stay in the artifacts, not in `results.jsonl`, and each iteration records whether the simulator app is running before xharness starts (reported only). Xcode 27.2 has no Simulator.app; its simulator app is DeviceHub.app (bundle ID `com.apple.dt.Devices`), which mlaunch opens itself.
 
@@ -75,7 +74,7 @@ All three cases launch and close Settings on their second boot, then install. Th
 
 The reset case is a workaround test. It is reported and never gated: the verdict is still bug against control. A harness error in it still makes the run `INVALID`.
 
-What the flag does, by the code: `--reset-simulator` kills CoreSimulatorService and the simulator app, erases the simulator, boots and shuts it down, and leaves it shut down before the install (permalinks under "Root cause"). mlaunch's `--installsim` then boots the shut-down simulator and installs; in run 5 it left the simulator booted in 14/14 (dotnet/maui#21080's 2024 log shows it shut down again). xharness's boot step then runs `mlaunch --launchsimulator` with `-v -v` and a 30 s limit on that booted simulator. mlaunch reboots it to turn the watchdogs off in 14/14, and its own lines ("watchdogs are not disabled", "Shutting down simulator...", "Successfully disabled simulator watchdogs") reach xharness's output in this case only. At the end xharness kills CoreSimulatorService and the simulator app again instead of uninstalling.
+What the option does, by the code: `--reset-simulator` kills CoreSimulatorService and the simulator app, erases the simulator, boots and shuts it down, and leaves it shut down before the install (permalinks under "Root cause"). mlaunch's `--installsim` then boots the shut-down simulator and installs; in run 5 it left the simulator booted in 14/14 (dotnet/maui#21080's 2024 log shows it shut down again). `Boot()` still saw the `Shutdown` state the reset had set, so xharness's boot step runs `mlaunch --launchsimulator` with `-v -v` and a 30 s limit on that booted simulator. mlaunch reboots it to turn the watchdogs off in 14/14, and its own lines ("watchdogs are not disabled", "Shutting down simulator...", "Successfully disabled simulator watchdogs") reach xharness's output in this case only. At the end xharness kills CoreSimulatorService and the simulator app again instead of uninstalling.
 
 After a reset iteration the repo waits for `simctl` to respond and reopens the simulator app, so the next case starts as it would without a reset before it. Each iteration records which case ran before it (`previous-case.txt`).
 
@@ -117,7 +116,7 @@ Reported, never gated:
 Every case gets an end-to-end time: the control's watchdog step (from starting mlaunch to the boot finishing) plus the xharness run; for the bug and reset cases the xharness run alone, because the reset happens inside xharness. The harness's plain reboot and the Settings check are left out.
 
 - The bug and reset cases run xharness at the same point, after the second boot and the Settings check, so they compare like for like.
-- The control against the bug case does not. The control's mlaunch reboot runs right after the first boot. In run 5 the control's watchdog step took a median of 294 s, against 203 s for the bug's plain reboot at the same point (about 91 s more), and the same reboot inside the bug's launch step cost about 97 s (107 against 10 s). In run 4 with no added load, that step took a median of 370 s until the new boot was seen. So the end-to-end difference between them mostly measures where the reboot falls, and this repo makes no saving or loss claim for the control. Wherever it falls, the reboot costs about 1.5 minutes on these runners.
+- The control against the bug case does not. The control's mlaunch reboot runs right after the first boot. In run 5 the control's watchdog step took a median of 294 s, against 203 s for the bug's plain reboot at the same point (about 91 s more), and the same reboot inside the bug's launch step cost about 97 s (107 against 10 s). In run 4 with no added load, the control's watchdog step took a median of 370 s until the new boot was seen. So the end-to-end difference between them mostly measures where the reboot falls, and this repo makes no saving or loss claim for the control. Wherever it falls, the reboot costs about 1.5 minutes on these runners (run 5).
 
 Run 5, 15 iterations per case, median (range):
 
@@ -126,10 +125,10 @@ Run 5, 15 iterations per case, median (range):
 | End to end, s | 145 (107-325) | 348 (228-535) | 602 (443-697) |
 | Second boot step, s (the control's is its watchdog step) | 203 (111-438) | 294 (188-462) | 166 (93-412) |
 | xharness run, s | 145 (107-325) | 41 (26-90) | 602 (443-697) |
-| Launch step, s | 107 (79-249) | 10 (6-32) | 8 (0-62), n 14 |
+| Launch step, s | 107 (79-249) | 10 (6-32) | 16.5 (7-62), n 8 |
 | Install step, s | 25 (14-38) | 21 (12-34) | 124 (90-250), n 14 |
 
-The reset case's launch step is short because its launch step starts late: the reset, the install and xharness's boot step come first (see below). Like for like, reset takes about 457 s (median) longer than the bug case.
+The reset case's launch step covers only the 8 launches that went ahead (of 14 installed). The reboot already happened in xharness's boot step, before the launch step, and the launch timeout cancelled the other 6 launches 0-3 s in (see below). Like for like, reset takes about 457 s (median) longer than the bug case.
 
 ## Is `--reset-simulator` a workaround?
 
@@ -139,7 +138,7 @@ No (run 5, 15 reset iterations, from CI's raw logs):
 - **The boot step failed in 14/14** ("Failed to boot the simulator"): its 30 s limit hit in 12, and xharness's launch timeout cut it short in 2. Its wall time was a median of 97 s (11-127).
 - **The log stream survives** in the runs whose launch went ahead (8 of 14 installed): the launch step took a median of 16.5 s (7-62), and the app's line reached `xharness/WatchdogRepro.log` in 7 of 8. The one miss logged its line 2 s before mlaunch exited, and xharness stopped the stream right after.
 - **It costs time and runs.** Reset step 328 s (231-409), install 124 s (90-250), xharness run 602 s (443-697) against 145 s (107-325) in the bug case. 8 of 15 hit this repo's 10-minute `--launch-timeout`, and 7 of them failed (6 with exit 83, 1 with exit 90). xharness exits: 0 in 8, 83 in 6, 90 in 1.
-- **The log stream's early exit (6 of 14) is not a reboot sign.** All 6 `simctl` 137 exits come within seconds of the launch timeout cancelling the run.
+- **The log stream's early exit (6 of 14) is not a reboot sign.** All 6 `simctl` 137 exits come 0-3 s after the boot step ended, in the 6 runs that failed with exit 83 after the launch timeout fired.
 - **Side effects:** it kills CoreSimulatorService and the simulator app on the whole Mac, erases the simulator and skips the uninstall.
 
 So this repo makes no workaround claim for it.
@@ -151,7 +150,7 @@ So this repo makes no workaround claim for it.
 - xharness gets 25 min in the reset case and 15 min in the others, because `--reset-simulator` adds an erase and up to three boots before the launch.
 - CI adds no host load.
 - Added load went along with a longer install-to-reboot gap: install to the log stream's `simctl` exit had a median of 18 s, range 8-135, with added load, against a median of 7 s, range 2-25, without (run 4, 8 shards each).
-- Added load also went along with every install or launch timeout seen over runs 2, 3 and 4: 6 of 128 counted iterations with added load (plus 2 warm-ups) and 0 of 128 without, bug and control counted together.
+- Added load also went along with every install or launch timeout seen over runs 2, 3 and 4: 6 of 128 counted iterations with added load (plus 2 warm-ups) and 0 of 128 without, bug and control counted together. Run 5 added no load, and its 8 timeouts were all in the reset case (0 in bug and control).
 - The runner is a busy 3-CPU VM, so each iteration's measured 1-minute load average is printed in the summaries. Each iteration records `uptime` before the launch.
 - The reboot-after-install check covers the install through the end of the xharness run; a later shutdown is reported in its own row.
 - A Settings launch that hangs for 2 minutes is retried once on a fresh simulator and counted in its own row.
@@ -162,15 +161,15 @@ So this repo makes no workaround claim for it.
 
 ## The lost app was not reproduced on CI
 
-This repo first set out to show that the reboot makes the app go missing at launch (code 4, `HE0042`, xharness exit 83, `FBSApplicationLibrary) returned nil`). That was seen in about 1 of 9 local device-test runs under heavy host load, about 1 s after the install.
+This repo first set out to show that the reboot makes the app go missing at launch (code 4, `HE0042`, xharness exit 83, `FBSApplicationLibrary) returned nil`). That was seen in about 1 of 9 local device-test runs under heavy host load, about 1 s after the install (local runs only, no public artifact; the symptom is dotnet/maui#30795).
 
 On CI it did not happen:
 
 - Runs 2-4: 0 lost apps in 127 installed bug iterations and 0 in 127 installed controls over runs [2](https://github.com/TheCodeTraveler/macios-mlaunch-watchdog-reboot-repro/actions/runs/47472979423), [3](https://github.com/TheCodeTraveler/macios-mlaunch-watchdog-reboot-repro/actions/runs/47495701640) and [4](https://github.com/TheCodeTraveler/macios-mlaunch-watchdog-reboot-repro/actions/runs/47510964287), with and without added load. The one-sided 95% upper bound on the rate is 2.3%.
 - Run 4 with no added load, shards 1-8: 0 of 48 vs 0 of 48.
 - Run 5: 0 of 15 bug and 0 of 15 control iterations.
-- A raw search of all three runs' logs for `FBSOpenApplicationServiceErrorDomain`, `HE0042` and `returned nil for` finds no file.
-- On CI the reboot came 2-25 s after the install with no added load and 8-135 s with added load, against about 1 s locally, so CI may not reach that timing.
+- A raw search of runs 2-5's logs for `FBSOpenApplicationServiceErrorDomain`, `HE0042` and `returned nil for` finds no file.
+- On CI the reboot came 2-25 s after the install with no added load and 8-135 s with added load (run 4; run 5: 3-13 s), against about 1 s in local runs, so CI may not reach that timing.
 
 So this repo claims only the reboot, the lost log stream and the time. Lost apps are still counted in every run.
 
@@ -178,7 +177,7 @@ So this repo claims only the reboot, the lost log stream and the time. Lost apps
 
 Where the reboot comes from (xharness at `3aef03a84ca48d693e99157858c6d5d1f0b9ee57`):
 
-- xharness uninstalls the app, then installs it with `mlaunch --installsim`: [`BaseOrchestrator.cs#L323`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.Apple/Orchestration/BaseOrchestrator.cs#L323), [`AppInstaller.cs#L54`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.Apple/AppOperations/AppInstaller.cs#L54).
+- xharness uninstalls the app, then installs it with `mlaunch --installsim`: [`BaseOrchestrator.cs#L316-L323`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.Apple/Orchestration/BaseOrchestrator.cs#L316-L323), [`AppInstaller.cs#L54`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.Apple/AppOperations/AppInstaller.cs#L54).
 - `Boot()` returns early for a simulator that is already booted, so nothing turns the watchdogs off first: [`SimulatorDevice.cs#L161-L175`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.iOS.Shared/Hardware/SimulatorDevice.cs#L161-L175), called from [`AppRunnerBase.cs#L311`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.Apple/AppOperations/AppRunnerBase.cs#L311).
 - xharness starts its app log stream (`simctl spawn <udid> log stream`) once and never restarts it: [`AppRunnerBase.cs#L321-L355`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.Apple/AppOperations/AppRunnerBase.cs#L321-L355).
 - It then logs `Launching the app` and runs `mlaunch --launchsimbundleid`: [`AppRunner.cs#L273`](https://github.com/dotnet/xharness/blob/3aef03a84ca48d693e99157858c6d5d1f0b9ee57/src/Microsoft.DotNet.XHarness.Apple/AppOperations/AppRunner.cs#L273). That launch reboots the simulator.
@@ -195,10 +194,10 @@ With `--reset-simulator`:
 
 Recommended:
 
-- Turn the watchdogs off before `InstallApp` and before the log stream starts. That is an mlaunch step xharness runs while it prepares a booted simulator, or `--installsim` doing the check. mlaunch has no option that only turns the watchdogs off, so this may need an mlaunch change.
+- Turn the watchdogs off before `InstallApp` and before the log stream starts. That is an mlaunch step xharness runs while it prepares a booted simulator, or `--installsim` doing the check. `mlaunch --launchsimulator` already reboots a booted simulator to turn the watchdogs off (14/14 in the reset case), so xharness could run it before `InstallApp`, also for a simulator that is already booted (for example from `Boot()`, without its early return). Its 30 s limit would need to grow (hit in 12 of 14). This moves the reboot; it does not remove it.
 - Or restart the log stream when it exits during the run.
 
-Workaround today: the control's step. Run `mlaunch --launchsimbundleid com.apple.Preferences --device :v2:udid=<udid>` once, wait for the reboot to finish, stop mlaunch, then run xharness. `--reset-simulator` is not a workaround (see above). `mlaunch --launchsimulator` on a booted simulator also turns the watchdogs off, by a reboot.
+Workaround today: the control's step. Run `mlaunch --launchsimbundleid com.apple.Preferences --device :v2:udid=<udid> --sdkroot "$(xcode-select -p)"` once, wait for the reboot to finish, stop mlaunch, then run xharness. `--reset-simulator` is not a workaround (see above).
 
 ## Related
 
