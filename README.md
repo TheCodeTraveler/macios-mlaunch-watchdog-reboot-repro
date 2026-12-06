@@ -3,7 +3,7 @@
 On a fresh, already-booted iOS simulator, `xharness apple run` installs the app and then mlaunch reboots the simulator to turn off its watchdogs. The reboot comes right after the install, in every bug iteration and in no control iteration. It ends xharness's simulator log stream, so the app's own log lines never reach xharness's log-stream file, and it adds about 1.5 to 2 minutes to the launch step on GitHub's `xcode-27` runners (run 5: 107 s against 10 s; run 4: 143 s against 14 s). Turning the watchdogs off before the install (the control case) avoids the reboot between the install and the launch. A third case, reported only, tests whether `xharness apple run --reset-simulator` works around it. It does not (see "Is `--reset-simulator` a workaround?").
 
 CI: [run 5](https://github.com/TheCodeTraveler/macios-mlaunch-watchdog-reboot-repro/actions/runs/47587041979) (green, 15 iterations per case; runs 2-4 are linked below)
-Upstream issue: (to be filed)
+Upstream issue: [dotnet/xharness#1840](https://github.com/dotnet/xharness/issues/1840)
 
 ## Repro
 
