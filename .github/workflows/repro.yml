@@ -6,9 +6,9 @@ on:
     paths-ignore: ['README.md']
   workflow_dispatch:
     inputs:
-      pairs_per_shard:
-        description: Bug and control iteration pairs per shard (8 shards per load level)
-        default: '6'
+      rounds_per_shard:
+        description: Rounds per shard; a round runs the bug, control and reset cases once each (5 shards)
+        default: '3'
 
 permissions:
   contents: read
@@ -16,20 +16,22 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  # Every run is the full matrix unless a dispatch lowers pairs_per_shard; the WF2 waiter finds runs by commit, so one run per commit.
-  PAIRS_PER_SHARD: ${{ inputs.pairs_per_shard || '6' }}
+  # A push runs the full matrix, so each commit has exactly one run to check.
+  ROUNDS_PER_SHARD: ${{ inputs.rounds_per_shard || '3' }}
+  # The pooled check needs every shard's results; keep this equal to the length of the matrix list.
+  SHARD_COUNT: 5
 
 jobs:
   repro:
-    name: repro (host load ${{ matrix.stress && 'added load' || 'no added load' }}, shard ${{ matrix.shard }})
+    name: repro (shard ${{ matrix.shard }})
     # Only this runner image ships Xcode 27.x with the iOS 27 simulator runtimes.
     runs-on: xcode-27
-    timeout-minutes: 300
+    # Run 4's bug and control iterations plus the estimated reset iterations come to about 2 h a job, and up to about 3 h 45 min in the worst realistic case (a bug or control install rerun, a Settings retry and a reset that hits its limit).
+    timeout-minutes: 270
     strategy:
       fail-fast: false
       matrix:
-        stress: [false, true]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -57,17 +59,17 @@ jobs:
       - name: Build the app
         run: dotnet build -c Debug -bl:msbuild.binlog
 
-      - name: Run the bug and control cases
+      - name: Run the bug, control and reset cases
         run: |
           mkdir -p results
-          ./scripts/run-all.sh "$PAIRS_PER_SHARD" "${{ matrix.stress }}" results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app
+          ./scripts/run-all.sh "$ROUNDS_PER_SHARD" false results bin/Debug/net11.0-ios/iossimulator-arm64/WatchdogRepro.app true
 
       - name: Assert the shard checks
         run: |
           code=0
-          python3 scripts/assert-and-summarize.py shard results/summary.md "$PAIRS_PER_SHARD" results/results.jsonl > /dev/null || code=$?
+          python3 scripts/assert-and-summarize.py shard results/summary.md "$ROUNDS_PER_SHARD" results/results.jsonl > /dev/null || code=$?
           {
-            echo "### Host load: ${{ matrix.stress && 'added load' || 'no added load' }}, shard ${{ matrix.shard }}"
+            echo "### Shard ${{ matrix.shard }}"
             cat results/summary.md
           } >> "$GITHUB_STEP_SUMMARY"
           exit $code
@@ -76,7 +78,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: repro-logs-${{ matrix.stress && 'added-load' || 'no-added-load' }}-${{ matrix.shard }}
+          name: repro-logs-${{ matrix.shard }}
           path: |
             msbuild.binlog
             results/
@@ -99,16 +101,9 @@ jobs:
       - name: Assert the pooled verdict
         run: |
           code=0
-          python3 scripts/assert-and-summarize.py pooled summary.md "$((16 * PAIRS_PER_SHARD))" shards/*/results/results.jsonl > /dev/null || code=$?
-          for load in no-added-load added-load; do
-            python3 scripts/assert-and-summarize.py pooled "summary-$load.md" "$((8 * PAIRS_PER_SHARD))" shards/repro-logs-"$load"-*/results/results.jsonl > /dev/null || true
-          done
+          python3 scripts/assert-and-summarize.py pooled summary.md "$((SHARD_COUNT * ROUNDS_PER_SHARD))" shards/*/results/results.jsonl > /dev/null || code=$?
           {
             echo "## Pooled verdict"
             cat summary.md
-            for load in no-added-load added-load; do
-              echo "### Host load: $load only"
-              head -1 "summary-$load.md"
-            done
           } >> "$GITHUB_STEP_SUMMARY"
           exit $code

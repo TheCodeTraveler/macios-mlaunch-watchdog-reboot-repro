@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# usage: run-iteration.sh <case: default|predisabled> <iteration> <results-dir> <app-path>
-# Both cases boot a new simulator, reboot it once, launch and close Settings, then run xharness, so xharness installs on the second boot of both.
+# usage: run-iteration.sh <case: default|predisabled|reset> <iteration> <results-dir> <app-path>
+# Every case boots a new simulator, reboots it once, launches and closes Settings, then runs xharness, so xharness installs on the second boot of every case.
 # default:     the second boot is a plain reboot, so mlaunch disables the watchdogs and reboots after the install (the bug path).
 # predisabled: the second boot is mlaunch's watchdog-disable reboot, so xharness installs on a simulator that already has them off (the control).
+# reset:       the same simulator as default; xharness runs with --reset-simulator (a workaround test, reported only).
 # A harness problem is written to harness-error.txt; the analyzer reports it and the shard fails.
 # steps.log has one epoch-stamped line per step, so a hung step shows which one it was.
 # A Settings launch or terminate that hangs is retried once on a fresh simulator; settings-hangs.txt counts the hangs.
 set -u
 ARM=$1
 ITER=$2
+case "$ARM" in
+  default|predisabled|reset) ;;
+  *) echo "unknown case '$ARM': expected default, predisabled or reset" >&2; exit 2 ;;
+esac
 OUT=$(cd "$3" && pwd)/$ARM-$ITER
 APP=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -94,7 +99,7 @@ launch_and_close_settings() {
   step "Settings closed"
 }
 
-# Creates a simulator, boots it, reboots it once (default) or pre-disables the watchdogs (predisabled), then closes Settings.
+# Creates a simulator, boots it, reboots it once (default and reset) or pre-disables the watchdogs (predisabled), then closes Settings.
 prepare_simulator() {
   udid=$(xcrun simctl create "WatchdogRepro-$ARM-$ITER" "$device_type" "$runtime")
   [ -n "$udid" ] || fail_iteration "simctl create failed"
@@ -116,7 +121,12 @@ prepare_simulator() {
   watcher_pid=$!
   sleep 2
 
-  if [ "$ARM" = default ]; then
+  # The watcher can miss the whole reboot window; the analyzer compares its first pid with this one.
+  baseline_pid=$(simulator_launchd_pid)
+  [ -n "$baseline_pid" ] || fail_iteration "no launchd_sim before the second boot"
+  echo "$baseline_pid" > "$OUT/baseline-pid.txt"
+
+  if [ "$ARM" = default ] || [ "$ARM" = reset ]; then
     step "shutdown for the second boot"
     xcrun simctl shutdown "$udid" || fail_iteration "simctl shutdown failed"
     boot_and_wait
@@ -125,8 +135,6 @@ prepare_simulator() {
     mlaunch_version=$(jq -r '.tools["microsoft.dotnet.xharness.cli"].version' "$ROOT/.config/dotnet-tools.json")
     mlaunch="$HOME/.nuget/packages/microsoft.dotnet.xharness.cli/$mlaunch_version/runtimes/any/native/mlaunch/bin/mlaunch"
     [ -x "$mlaunch" ] || fail_iteration "pinned mlaunch missing: $mlaunch"
-    baseline_pid=$(simulator_launchd_pid)
-    [ -n "$baseline_pid" ] || fail_iteration "no launchd_sim before the pre-disable"
     step "pre-disable mlaunch start"
     # mlaunch launches with `simctl launch --console` and Settings never exits, so it runs in the background.
     "$mlaunch" -v --launchsimbundleid "$SETTINGS_BUNDLE_ID" --device ":v2:udid=$udid" --sdkroot "$(xcode-select -p)" > "$OUT/predisable-mlaunch.log" 2>&1 &
@@ -170,14 +178,22 @@ if pgrep -x Simulator > /dev/null || pgrep -x DevicesTrampoline > /dev/null || p
 else
   echo false > "$OUT/simulator-app-running.txt"
 fi
+# Reported only: a second booted simulator (for example one started by reopening the simulator app after a reset) adds load to this iteration.
+xcrun simctl list devices booted > "$OUT/booted-devices-before-xharness.txt" 2>&1
 step "xharness start"
 date +%s > "$OUT/xharness-start-epoch.txt"
 uptime > "$OUT/load-average.txt"
+reset_args=()
+[ "$ARM" = reset ] && reset_args=(--reset-simulator)
+# --reset-simulator adds an erase and up to three boots before the launch, and xharness's own limits allow 10 min to launch plus 10 min to run.
+xharness_deadline_seconds=900
+[ "$ARM" = reset ] && xharness_deadline_seconds=1500
+step "xharness deadline $xharness_deadline_seconds s"
 dotnet xharness apple run --app "$APP" --target ios-simulator-64 --device "$udid" \
-  --set-env="WATCHDOG_REPRO_MARKER=$OUT/app-started.txt" \
+  ${reset_args[@]+"${reset_args[@]}"} --set-env="WATCHDOG_REPRO_MARKER=$OUT/app-started.txt" \
   --expected-exit-code 0 --launch-timeout 00:10:00 --timeout 00:10:00 --output-directory "$OUT/xharness" --verbosity=Debug \
   > "$OUT/xharness-console.log" 2>&1 &
-if wait_with_deadline $! 900; then echo "$LAST_EXIT" > "$OUT/xharness-exit.txt"; else echo 124 > "$OUT/xharness-exit.txt"; fi
+if wait_with_deadline $! "$xharness_deadline_seconds"; then echo "$LAST_EXIT" > "$OUT/xharness-exit.txt"; else echo 124 > "$OUT/xharness-exit.txt"; fi
 date +%s > "$OUT/xharness-end-epoch.txt"
 step "xharness end"
 sleep 3
